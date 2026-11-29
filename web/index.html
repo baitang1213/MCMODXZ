@@ -650,6 +650,40 @@ function renderChips() {
   }
 }
 
+/* 角色下拉：按首字母分组（A~Z），非字母开头（含「未分类」「NPCs & Entities」以外）归入“其他”置底；
+   组内与组间都按名称稳定排序，不再随数量变化来回跳。 */
+function charGroupKey(name) {
+  const s = String(name || "").trim();
+  if (!s) return "#";
+  const c = s[0].toUpperCase();
+  return (c >= "A" && c <= "Z") ? c : "#";
+}
+function buildCharOptions(cats) {
+  const groups = new Map();
+  for (const c of (cats || [])) {
+    const k = charGroupKey(c.name);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  const keys = [...groups.keys()].sort((a, b) => {
+    if (a === b) return 0;
+    if (a === "#") return 1;      // “其他”永远放最后
+    if (b === "#") return -1;
+    return a < b ? -1 : 1;
+  });
+  let html = "";
+  for (const k of keys) {
+    const arr = groups.get(k).sort((x, y) =>
+      String(x.name).localeCompare(String(y.name), "en", { sensitivity: "base" }));
+    html += `<optgroup label="${k === "#" ? "其他" : k}（${arr.length}）">`;
+    for (const c of arr) {
+      html += `<option value="${esc(c.name)}">${esc(c.name)}（${c.count}）</option>`;
+    }
+    html += "</optgroup>";
+  }
+  return html;
+}
+
 function toast(msg, cls) {
   const t = $("#toast");
   t.textContent = msg;
@@ -859,8 +893,9 @@ async function loadStats() {
 
   const sel = $("#selChar"), cur = sel.value;
   sel.innerHTML = `<option value="all">全部角色（${st.categories.length}）</option>` +
-    st.categories.map(c => `<option value="${esc(c.name)}">${esc(c.name)}（${c.count}）</option>`).join("");
+    buildCharOptions(st.categories);
   sel.value = cur || "all";
+  if (sel.value !== (cur || "all")) sel.value = "all";   // 原选项已消失时回到「全部」
 
   if (st.min_interval) {
     const sel = $("#selInterval");

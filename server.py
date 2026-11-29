@@ -31,8 +31,26 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.1"
+APP_VERSION = "1.51.2"
+
+# 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
+# 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
 UPDATE_MANIFEST_DEFAULT = "https://gitee.com/white-sugar21/white-sugar-21/raw/master/version.json"
+UPDATE_MANIFEST_CANDIDATES = [
+    "https://gitee.com/white-sugar21/white-sugar-21/raw/master/version.json",
+    "https://cdn.jsdelivr.net/gh/baitang1213/MCMODXZ@main/version.json",
+    "https://raw.githubusercontent.com/baitang1213/MCMODXZ/main/version.json",
+]
+
+
+def _manifest_urls(override: str = "") -> list:
+    """候选清单地址：自定义地址优先，其后追加官方多源（去重保序）。"""
+    pool = ([override.strip()] if override and override.strip() else []) + UPDATE_MANIFEST_CANDIDATES
+    urls = []
+    for u in pool:
+        if u and u not in urls:
+            urls.append(u)
+    return urls
 
 
 def _vkey(v: str) -> list:
@@ -610,31 +628,41 @@ def make_handler(ctx: AppContext):
                                 pass
                     return self._json({"jasm": hits})
                 if path == "/api/update/check":
-                    manifest_url = (ctx.store.get_meta("update_url")
-                                    or UPDATE_MANIFEST_DEFAULT).strip()
-                    if not manifest_url:
+                    override = (ctx.store.get_meta("update_url") or "").strip()
+                    urls = _manifest_urls(override)
+                    if not urls:
                         return self._json({"configured": False, "current": APP_VERSION})
-                    data = None
-                    err = ""
-                    for op in (urllib.request.build_opener(urllib.request.ProxyHandler({})),
-                               urllib.request.build_opener()):
-                        try:
-                            with op.open(urllib.request.Request(
-                                    manifest_url, headers={"User-Agent": "Mozilla/5.0"}),
-                                    timeout=6) as r:
-                                data = json.loads(r.read().decode("utf-8"))
-                            break
-                        except Exception as ex:  # noqa: BLE001  直连失败换代理
-                            err = f"{type(ex).__name__}: {str(ex)[:60]}"
-                    if not isinstance(data, dict):
+                    best = None
+                    errors = []
+                    for manifest_url in urls:
+                        data = None
+                        err = ""
+                        # 直连优先，失败再试系统代理（Gitee/GitHub 在不同网络下各有可达路径）
+                        for opn in (urllib.request.build_opener(urllib.request.ProxyHandler({})),
+                                    urllib.request.build_opener()):
+                            try:
+                                with opn.open(urllib.request.Request(
+                                        manifest_url, headers={"User-Agent": "Mozilla/5.0"}),
+                                        timeout=6) as r:
+                                    data = json.loads(r.read().decode("utf-8"))
+                                break
+                            except Exception as ex:  # noqa: BLE001
+                                err = f"{type(ex).__name__}: {str(ex)[:60]}"
+                        if isinstance(data, dict):
+                            ver = str(data.get("version") or "")
+                            if best is None or _vkey(ver) > _vkey(best.get("version", "")):
+                                best = data
+                        else:
+                            errors.append(f"{urllib.parse.urlsplit(manifest_url).netloc}: {err}")
+                    if best is None:
                         return self._json({"configured": True, "current": APP_VERSION,
-                                           "error": f"清单不可达 {err}"})
-                    latest = str(data.get("version") or "")
+                                           "error": "清单不可达 " + "; ".join(errors)[:200]})
+                    latest = str(best.get("version") or "")
                     return self._json({"configured": True, "current": APP_VERSION,
                                        "latest": latest,
                                        "newer": _vkey(latest) > _vkey(APP_VERSION),
-                                       "notes": str(data.get("notes") or "")[:200],
-                                       "url": str(data.get("url") or "")})
+                                       "notes": str(best.get("notes") or "")[:200],
+                                       "url": str(best.get("url") or "")})
 
                 if path == "/api/health":
                     try:
