@@ -32,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.8"
+APP_VERSION = "1.51.9"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -733,6 +733,7 @@ def make_handler(ctx: AppContext):
                     return self._json({"downloads": ctx.downloads.list(),
                                        "dir": str(ctx.downloads.download_dir()),
                                        "route": ctx.store.get_meta("dl_route") or "auto",
+                                       "proxy_url": ctx.store.get_meta("dl_proxy_url") or "",
                                        "rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024})
                 if path == "/api/mods":
                     page = int(self._g(qs, "page", "1") or 1)
@@ -954,6 +955,12 @@ def make_handler(ctx: AppContext):
                     if auto_sync is not None:
                         ctx.store.set_meta("auto_sync_daily",
                                            "1" if str(auto_sync) in ("1", "true", "True") else "0")
+                    purl = body.get("dl_proxy_url")
+                    if purl is not None:
+                        purl = str(purl).strip()[:200]
+                        if purl and not purl.lower().startswith(("http://", "https://", "socks5://")):
+                            purl = "http://" + purl
+                        ctx.store.set_meta("dl_proxy_url", purl)
                     route = body.get("dl_route")
                     if route is not None:
                         route = str(route).strip().lower()

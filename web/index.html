@@ -601,6 +601,10 @@
         </select>
         <button class="btn xs" id="setDlRouteSave">保存</button>
       </div>
+      <div class="row"><label>代理地址</label>
+        <input id="setDlProxy" type="text" placeholder="留空 = 用系统代理；如 http://127.0.0.1:7890" style="flex:1">
+        <button class="btn xs" id="setDlProxySave">保存</button>
+      </div>
     </div>
 
     <div class="sec-title">线路测速</div>
@@ -1892,6 +1896,7 @@ function openSettings() {
     const r = $("#setDlRate");
     if (r && d.rate_limit_kb != null && !r.value) r.value = d.rate_limit_kb || 0;
     const rs = $("#setDlRoute"); if (rs && d.route) rs.value = d.route;
+    const pu = $("#setDlProxy"); if (pu && !pu.value && d.proxy_url) pu.value = d.proxy_url;
   }).catch(() => {});
 }
 $("#setDlDirSave").onclick = async () => {
@@ -1906,6 +1911,13 @@ $("#setDlRateSave").onclick = async () => {
     const r = await post("/api/settings", { dl_rate_limit: kb });
     toast(kb ? `已限速 ${kb} KB/s` : "已取消限速", "ok");
     if (r && r.dl_rate_limit_kb != null) $("#setDlRate").value = r.dl_rate_limit_kb;
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#setDlProxySave").onclick = async () => {
+  try {
+    const v = $("#setDlProxy").value.trim();
+    await post("/api/settings", { dl_proxy_url: v });
+    toast(v ? ("代理已设为 " + v) : "已清除代理（改用系统代理）", "ok");
   } catch (e) { toast(e.message, "err"); }
 };
 $("#setDlRouteSave").onclick = async () => {

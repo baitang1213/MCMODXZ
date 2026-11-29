@@ -670,11 +670,26 @@ class DownloadManager:
     def _route_order(self, e: dict) -> list:
         """返回 (标签, opener) 的尝试顺序。支持 meta dl_route=auto|direct|proxy。"""
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        proxied = urllib.request.build_opener()          # 系统代理（Clash 等）
+        # 代理地址：优先用户自定义，其次系统代理（Clash/V2Ray 等）；都没有则为空
+        custom = (self.store.get_meta("dl_proxy_url") or "").strip()
+        if custom:
+            proxied = urllib.request.build_opener(urllib.request.ProxyHandler(
+                {"http": custom, "https": custom}))
+            has_proxy = True
+        else:
+            proxied = urllib.request.build_opener()
+            try:
+                px = urllib.request.getproxies()
+            except Exception:  # noqa: BLE001
+                px = {}
+            has_proxy = bool(px.get("https") or px.get("http"))
         mode = (self.store.get_meta("dl_route") or "auto").strip().lower()
         if mode == "proxy":
-            return [("代理", proxied)]
+            return [("代理", proxied)] if has_proxy else [("直连", direct)]
         if mode == "direct":
+            return [("直连", direct)]
+        if not has_proxy:
+            # 没配代理：直接走直连，一个字节都不浪费在探测上
             return [("直连", direct)]
         # auto：两条线路各取 64KB 实测，谁快用谁（HEAD 探测不可靠：直连能握手但 GET 被限速）
         res = []

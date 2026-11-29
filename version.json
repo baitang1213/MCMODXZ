@@ -1,7 +1,7 @@
 {
- "version": "1.51.8",
- "notes": "v1.51.8 代理支持：①新增「下载线路」设置（自动/直连/系统代理）；②自动模式实测两条线路各 64KB，谁快用谁；③走代理时并发收紧到32；④每条链路只探测一次线路、/dl/ 链接跳过必404的猜测地址，总耗时从100秒级降到30秒级。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.8/MCMODXZ-Setup-1.51.8.exe",
- "sha256": "d7951e27f81c00754afaa44b366a025c7035f938d95766f9341022485af35c4a",
- "size": 39824136
+ "version": "1.51.9",
+ "notes": "v1.51.9 无代理用户友好：①没配代理时自动模式直接走直连、零探测；②新增「代理地址」设置（留空=系统代理）；③选了代理但系统无代理时自动回落直连；④直连按 128KB/段、最多 192 并发。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.9/MCMODXZ-Setup-1.51.9.exe",
+ "sha256": "09ee12b4b3f995d2fd055136e37758fc61ffdd4b182013cfc1f6ac7e8023ea00",
+ "size": 39826333
 }
