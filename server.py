@@ -32,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.5"
+APP_VERSION = "1.51.6"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。

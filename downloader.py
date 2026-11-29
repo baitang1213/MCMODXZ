@@ -26,8 +26,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0"
 MULTI_MIN = 3 * 1024 * 1024
-SEG_MAX = 192                  # GB 单连接被限到 15~25KB/s，并发近似线性：48→0.9MB/s、96→1.6、192→3.8（231017 实测）
-SEG_BUDGET = 224               # 全局并发预算：多任务同时下载时按任务数均分，避免叠加过量连接
+SEG_MAX = 320                  # 兼容旧引用；实际按站点取值见下
+SEG_MAX_GB = 192               # GameBanana filecache：每连接 15~25KB/s，靠堆并发（192→3.8MB/s，231017 实测）
+SEG_MAX_NEXUS = 24             # Nexus CDN：不限单连接，少而稳更快，段太多反而被 429/RST
+SEG_MIN_GB = 256 * 1024        # GB：段切细才能把小文件也铺满并发（合成压测 64MB：1MB段≈4.7MB/s，256KB段≈7.3MB/s）
+SEG_MIN_NEXUS = 1 * 1024 * 1024  # Nexus：小块反而增加请求开销
+SEG_BUDGET = 256               # 全局并发预算：多任务同时下载时按任务数均分，避免叠加过量连接
+CHUNK_SLOW = 32768             # 慢速站点小块读：断流/看门狗更灵敏
+CHUNK_FAST = 262144            # 快速站点大块读：少 syscall、少 GIL 争用
 SEG_MIN_BYTES = 1 * 1024 * 1024   # 单段最小 1MB（再小就是建连开销大于收益）
 PER_CONN_SLOW = 200 * 1024
 MONITOR_EVERY = 3.0
@@ -275,15 +281,36 @@ class DownloadManager:
             return
         try:
             data = {"url": e.get("url"), "size": int(size),
-                    "segs": [{"i": s.idx, "s": s.start, "e": s.end} for s in segs]}
+                    "segs": [{"i": s.idx, "s": s.start, "e": s.end, "d": s.done}
+                             for s in segs]}
             tmp = pf.parent / (pf.name + ".tmp")
             tmp.write_text(json.dumps(data), encoding="utf-8")
             os.replace(tmp, pf)
         except OSError:
             pass
 
-    def _load_plan(self, e: dict, part: Path, size: int) -> list | None:
-        """读取上次的分段布局；size 不一致就作废（文件被换过）。done 由分片文件实际大小推出。"""
+    def _migrate_legacy(self, part: Path, segs: list) -> None:
+        """把旧版的 .sN 分片并进 payload（一次性迁移），之后统一按原地写入续传。"""
+        with open(str(part), "r+b") as out:
+            for sg in segs:
+                old = Path(str(part) + f".s{sg.idx}")
+                if sg.done and old.exists():
+                    with old.open("rb") as f:
+                        off = sg.start
+                        while True:
+                            buf = f.read(1 << 20)
+                            if not buf:
+                                break
+                            out.seek(off)
+                            out.write(buf)
+                            off += len(buf)
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def _load_plan(self, e: dict, part: Path, size: int):
+        """读取分段布局。返回 (segs, legacy)；size 不一致或数据非法返回 None。"""
         pf = self._plan_file(e)
         if not pf or not pf.exists():
             return None
@@ -294,17 +321,22 @@ class DownloadManager:
         try:
             if int(data.get("size") or 0) != int(size):
                 return None
-            segs = []
+            segs, legacy = [], False
             for it in data.get("segs") or []:
                 i, s0, e0 = int(it["i"]), int(it["s"]), int(it["e"])
                 if s0 < 0 or e0 < s0 or e0 >= size:
                     return None
-                seg = _Seg(i, s0, e0, str(part) + f".s{i}")
-                sp = Path(seg.path)
-                if sp.exists():
-                    seg.done = max(0, min(sp.stat().st_size, e0 - s0 + 1))
-                segs.append(seg)
-            return segs or None
+                sg = _Seg(i, s0, e0, str(part))
+                length = e0 - s0 + 1
+                if "d" in it:
+                    sg.done = max(0, min(int(it["d"]), length))
+                else:                       # 旧格式：done 由 .sN 文件大小推出，并标记为待迁移
+                    legacy = True
+                    sp = Path(str(part) + f".s{i}")
+                    if sp.exists():
+                        sg.done = max(0, min(sp.stat().st_size, length))
+                segs.append(sg)
+            return (segs, legacy) if segs else None
         except (KeyError, TypeError, ValueError, OSError):
             return None
 
@@ -417,7 +449,7 @@ class DownloadManager:
                 continue
             try:
                 Path(str(cand) + ".part").unlink(missing_ok=True)
-                for i in range(SEG_MAX + 2):
+                for i in range(4096):
                     Path(str(cand) + f".part.s{i}").unlink(missing_ok=True)
             except OSError:
                 pass
@@ -749,7 +781,7 @@ class DownloadManager:
 
     def _download_with(self, opener, e: dict, part: Path, url: str) -> None:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with opener.open(req, timeout=20) as r:
+        with opener.open(req, timeout=6) as r:
             self._reg(e["id"], r)
             try:
                 cd = r.headers.get("Content-Disposition") or ""
@@ -770,6 +802,8 @@ class DownloadManager:
                     raise ValueError("返回的是网页而非文件")
                 cl = r.headers.get("Content-Length")
                 size = e["size"] = int(cl) if cl and cl.isdigit() else (e["size"] or 0)
+                if size and size < 1024:
+                    raise ValueError(f"返回内容过小（{size} 字节），可能是错误页")
                 if size >= MULTI_MIN and (r.headers.get("Accept-Ranges", "").lower() == "bytes"):
                     self._multi_segment(opener, e, part, url, size)
                 else:
@@ -791,40 +825,56 @@ class DownloadManager:
                 self._unreg(e["id"], r)
 
     def _multi_segment(self, opener, e: dict, part: Path, url: str, size: int) -> None:
-        # 实测（2026-10-17）：GB 对单连接限到 15~25KB/s，但并发不设硬上限——
-        # 48 并发 0.9MB/s、96 并发 1.6MB/s、192 并发 3.8MB/s（近似线性），
-        # 而本机线路到 Gitee 有 29MB/s，所以瓶颈完全在站点的每连接限速。
-        # 策略：段 ≥1MB 的前提下尽量多开；大文件直接按目标段数起步，别让用户等爬升。
-        # 全局预算：同时下 3 个任务时每个 40 段左右，别让总连接数翻几倍
+        # 站点策略：GB 每连接被限到 15~25KB/s（并发近似线性），Nexus CDN 不限单连接（少而稳更快）。
+        is_gb = self._is_gb(url)
+        host_cap = SEG_MAX_GB if is_gb else SEG_MAX_NEXUS
+        chunk_sz = CHUNK_SLOW if is_gb else CHUNK_FAST
         with self.lock:
             active = sum(1 for x in self.items.values() if x.get("state") == "downloading")
+        min_seg = SEG_MIN_GB if is_gb else SEG_MIN_NEXUS
         budget = max(16, SEG_BUDGET // max(1, active))
-        max_segs = max(2, min(SEG_MAX, size // SEG_MIN_BYTES, budget))
+        max_segs = max(2, min(host_cap, size // min_seg, budget))
 
-        # ---------- 断点续传：优先复用上次的分段布局（分片文件还在就按已下字节续） ----------
-        segs = self._load_plan(e, part, size)
+        # 原地写入：预分配最终大小的 payload，各段用 pwrite 写到自己的偏移。
+        # 下完即成品 —— 省掉「分片再合并」的一次全量读写，磁盘占用也从 2× 降到 1×。
+        try:
+            part.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        # 预分配最终大小（稀疏文件即可），各线程用独立 r+b 句柄 seek 到自己的偏移写入
+        with open(str(part), "ab") as _pf:
+            pass
+        with open(str(part), "r+b") as _pf:
+            if _pf.seek(0, os.SEEK_END) != size:
+                _pf.truncate(size)
+
+        loaded = self._load_plan(e, part, size)
+        segs, legacy = (loaded if loaded else ([], False))
         if segs:
+            if legacy:
+                self._migrate_legacy(part, segs)
             resumed_done = sum(s.done for s in segs)
             with self.lock:
                 e["done"] = resumed_done
             next_idx = max((s.idx for s in segs), default=-1) + 1
             max_segs = max(max_segs, len([s for s in segs if s.remaining > 0]) or 1)
-            e["phase"] = f"续传中（已完成 {resumed_done//1024} KB）"
+            e["phase"] = f"续传中（已完成 {resumed_done // 1024} KB）"
         else:
-            n_init = max_segs        # 起步即满并发：站点是每连接限速，慢慢爬升纯属白等
+            n_init = max_segs        # 起步即满并发：站点按连接限速，慢慢爬升纯属白等
             seg_size = size // n_init
             segs = []
             for i in range(n_init):
-                s = i * seg_size
+                s0 = i * seg_size
                 en = (i + 1) * seg_size - 1 if i < n_init - 1 else size - 1
-                segs.append(_Seg(i, s, en, str(part) + f".s{i}"))
+                segs.append(_Seg(i, s0, en, str(part)))
             next_idx = n_init
-            self._save_plan(e, segs, size)
+        self._save_plan(e, segs, size)
+
         threads: list[threading.Thread] = []
 
         def spawn(seg: _Seg) -> None:
             t = threading.Thread(target=self._seg_worker,
-                                 args=(opener, e, url, seg), daemon=True)
+                                 args=(opener, e, url, seg, True, 5, True, chunk_sz), daemon=True)
             threads.append(t)
             t.start()
 
@@ -834,92 +884,85 @@ class DownloadManager:
         last_t = time.time()
         last_done = 0
         stall_since = 0.0
-        while True:
-            time.sleep(MONITOR_EVERY)
-            if self._stopped(e):
-                raise _Cancelled()
-            alive = [s for s in segs if s.remaining > 0]
-            if not alive:
-                break
-            now = time.time()
-            # 段级看门狗：40 秒一个字节都没动 → 强关连接让它重连续传。
-            # （别设太短：单连接 2~20KB/s 时读满一个块就要十几秒，12 秒阈值会误杀活连接）
-            for s in alive:
-                if now - s.last_progress > SEG_STALL_CLOSE and s.resp is not None:
-                    _safe_close(s.resp)
-                    s.last_progress = now          # 防止重复强关
-            with self.lock:
-                now_done = e["done"]
-            rate = max(0, (now_done - last_done) / (now - last_t))
-            if now_done > last_done:
-                stall_since = 0.0
-            else:                              # 全段停滞：别无限挂着，显式失败换源/报错
-                stall_since = stall_since or now
-                if now - stall_since > STALL_ABORT:
-                    raise ValueError(f"连续 {STALL_ABORT} 秒无进展（站点限速或线路中断）")
-            last_t, last_done = now, now_done
-            per_conn = rate / max(1, len(alive))
-            big_rem = max(s.remaining for s in alive)
-            # 补线程：起步已是满并发，这里只处理两种衰减——
-            # ① 段跑完导致并发下降（尾段）：alive 少了就继续拆，下限降到 128KB
-            # ② 中途断流重连让并发变低：照旧按每连接速率补
-            tail_case = len(alive) <= 16 and big_rem >= 128 * 1024
-            floor = 128 * 1024 if tail_case else SEG_MIN_BYTES
-            if (tail_case or (per_conn < PER_CONN_SLOW and big_rem >= floor)) \
-                    and len(alive) < max_segs:
-                want = 8 if (tail_case or per_conn < 50 * 1024) else 2
-                for _ in range(want):
-                    if len(alive) >= max_segs:
-                        break
-                    cand = [s for s in alive if s.remaining >= floor]
-                    if not cand:
-                        break
-                    big = max(cand, key=lambda s: s.remaining)
-                    half = big.start + big.done + big.remaining // 2
-                    nxt = _Seg(next_idx, half + 1, big.end, str(part) + f".s{next_idx}")
-                    next_idx += 1
-                    with self.lock:          # 与 _seg_attempt 的"界内判定+写盘"互斥
-                        big.end = half
-                    segs.append(nxt)
-                    alive.append(nxt)
-                    spawn(nxt)
-                self._save_plan(e, segs, size)
-            e["rate_bps"] = int(rate)
-            e["eta_s"] = int((size - now_done) / rate) if rate > 1024 else None
-            e["phase"] = f"分段下载 · {len(alive)} 线程"
+        last_plan = 0.0
+        try:
+            while True:
+                time.sleep(MONITOR_EVERY)
+                if self._stopped(e):
+                    raise _Cancelled()
+                alive = [s for s in segs if s.remaining > 0]
+                if not alive:
+                    break
+                now = time.time()
+                # 段级看门狗：40 秒一个字节都没动 → 强关连接让它重连续传（别设太短，会误杀慢连接）
+                for s in alive:
+                    if now - s.last_progress > SEG_STALL_CLOSE and s.resp is not None:
+                        _safe_close(s.resp)
+                        s.last_progress = now
+                with self.lock:
+                    now_done = e["done"]
+                rate = max(0.0, (now_done - last_done) / max(1e-6, now - last_t))
+                if now_done > last_done:
+                    stall_since = 0.0
+                else:
+                    stall_since = stall_since or now
+                    if now - stall_since > STALL_ABORT:
+                        raise ValueError(f"连续 {STALL_ABORT} 秒无进展（站点限速或线路中断）")
+                last_t, last_done = now, now_done
+                per_conn = rate / max(1, len(alive))
+                big_rem = max(s.remaining for s in alive)
+                tail_case = len(alive) <= 16 and big_rem >= 128 * 1024
+                floor = 128 * 1024 if tail_case else min_seg
+                if (tail_case or (per_conn < PER_CONN_SLOW and big_rem >= floor)) \
+                        and len(alive) < max_segs:
+                    want = 8 if (tail_case or per_conn < 50 * 1024) else 2
+                    for _ in range(want):
+                        if len(alive) >= max_segs:
+                            break
+                        cand = [x for x in alive if x.remaining >= floor]
+                        if not cand:
+                            break
+                        big = max(cand, key=lambda x: x.remaining)
+                        half = big.start + big.done + big.remaining // 2
+                        nxt = _Seg(next_idx, half + 1, big.end, str(part))
+                        next_idx += 1
+                        with self.lock:      # 与 _seg_attempt 的「界内判定+写盘」互斥
+                            big.end = half
+                        segs.append(nxt)
+                        alive.append(nxt)
+                        spawn(nxt)
+                if now - last_plan > 2.0:    # 进度快照：崩溃/断电后少重下
+                    self._save_plan(e, segs, size)
+                    last_plan = now
+                e["rate_bps"] = int(rate)
+                e["eta_s"] = int((size - now_done) / rate) if rate > 1024 else None
+                e["phase"] = f"分段下载 · {len(alive)} 线程"
 
-        for th in threads:                     # 等全部分段线程退出（释放文件句柄再合并/清理）
-            th.join(timeout=10)
-        # ⚠ 必须按**字节起始偏移**排序，不能按 idx：二次切分后新段的 idx 更大，
-        # 但它承接的是老段的尾部字节——按 idx 拼会把文件拼错（大文件静默损坏）
-        ordered = sorted(segs, key=lambda s: s.start)
-        total = sum(s.done for s in segs)
-        if total != size:
-            raise ValueError(f"分片总长不符（{total}/{size}）")
-        pos = 0
-        for s in ordered:                      # 覆盖必须首尾相接，缺一段就拼错
-            if s.start != pos:
-                raise ValueError(f"分片不连续：期望偏移 {pos}，实际 {s.start}")
-            pos = s.end + 1
-        if pos != size:
-            raise ValueError(f"分片覆盖不全：{pos}/{size}")
-        e["phase"] = "合并分片…"
-        e["rate_bps"] = 0
-        e["eta_s"] = None
-        with open(part, "wb") as out:
-            for seg in ordered:
-                sp = Path(seg.path)
-                if sp.exists():
-                    with sp.open("rb") as f:
-                        shutil.copyfileobj(f, out, 1048576)
-        for seg in segs:                       # 合并完成 → 清理全部分段临时文件
+            for th in threads:               # 等分段线程退出（释放句柄）
+                th.join(timeout=10)
+            ordered = sorted(segs, key=lambda s: s.start)
+            total = sum(s.done for s in segs)
+            if total != size:
+                raise ValueError(f"分片总长不符（{total}/{size}）")
+            pos = 0
+            for s in ordered:                # 覆盖必须首尾相接
+                if s.start != pos:
+                    raise ValueError(f"分片不连续：期望偏移 {pos}，实际 {s.start}")
+                pos = s.end + 1
+            if pos != size:
+                raise ValueError(f"分片覆盖不全：{pos}/{size}")
+            e["phase"] = "收尾…"
+            e["rate_bps"] = 0
+            e["eta_s"] = None
+        finally:
             try:
-                Path(seg.path).unlink(missing_ok=True)
+                with open(str(part), "r+b") as _pf:
+                    os.fsync(_pf.fileno())
             except OSError:
                 pass
 
     def _seg_worker(self, opener, e: dict, url: str, seg: _Seg, use_range: bool = True,
-                    max_retry: int = 5) -> None:
+                    max_retry: int = 5, inplace: bool = False, chunk: int = CHUNK_SLOW) -> None:
         """单个分段的工作线程。
 
         ⚠ GameBanana 的 filecache 单连接只给 100~400KB 就主动断流（约 15~20 秒），
@@ -934,7 +977,7 @@ class DownloadManager:
                 raise _Cancelled()
             before = seg.done
             try:
-                self._seg_attempt(opener, e, url, seg, sp, use_range)
+                self._seg_attempt(opener, e, url, seg, sp, use_range, inplace, chunk)
             except _Cancelled:
                 return                      # 暂停/取消：线程安静退出，进度已落盘
             except Exception:  # noqa: BLE001  断线/超时 → 从已下载字节续传重试
@@ -954,7 +997,7 @@ class DownloadManager:
             time.sleep(1.0)
 
     def _seg_attempt(self, opener, e: dict, url: str, seg: _Seg, sp: Path,
-                     use_range: bool) -> None:
+                     use_range: bool, inplace: bool = False, chunk: int = CHUNK_SLOW) -> None:
         start = seg.start + seg.done
         if start > seg.end:
             return
@@ -966,7 +1009,7 @@ class DownloadManager:
         watchdog = threading.Timer(FIRSTBYTE_TIMEOUT,
                                    lambda: _stuck_check(got_flag, r_holder["r"]))
         watchdog.start()
-        mode = "ab" if seg.done else "wb"
+        fobj = open(sp, "r+b" if inplace else ("ab" if seg.done else "wb"))
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=20) as r:
                 r_holder["r"] = r
@@ -976,35 +1019,42 @@ class DownloadManager:
                     if use_range and r.status != 206:
                         # 服务器忽略 Range 会给 200 整文件：硬收会导致分段数据错位，必须报错
                         raise ValueError(f"分段请求返回 {r.status}（不支持 Range）")
-                    with open(sp, mode) as f:
-                        while True:
-                            if self._stopped(e):
-                                raise _Cancelled()
-                            chunk = r.read(32768)   # 小块读：断流/看门狗更灵敏（单连接可能只有 2KB/s）
-                            if not chunk:
-                                break
-                            # 界内判定 + 写盘 + 计数必须在同一把锁里：否则切段瞬间
-                            # （big.end 被改小）本线程可能多写一段，与新段重叠 → 文件被拼坏
-                            with self.lock:
-                                room = seg.end + 1 - (seg.start + seg.done)
-                                if room <= 0:
-                                    break           # 本段被再次切分 → 到界即停
-                                if len(chunk) > room:
-                                    chunk = chunk[:room]
-                                f.write(chunk)
-                                n = len(chunk)
-                                seg.done += n
-                                e["done"] += n
-                            if n:
-                                self._throttle(n)   # 全局限速（未设置时为空操作）
-                            seg.last_progress = time.time()
-                            got_flag["n"] += n
+                    while True:
+                        if self._stopped(e):
+                            raise _Cancelled()
+                        buf = r.read(chunk)     # 慢站小块读、快站大块读（见 CHUNK_*）
+                        if not buf:
+                            break
+                        # 界内判定 + 写盘 + 计数必须在同一把锁里：否则切段瞬间
+                        # （big.end 被改小）本线程可能多写一段，与新段重叠 → 文件被拼坏
+                        with self.lock:
+                            room = seg.end + 1 - (seg.start + seg.done)
+                            if room <= 0:
+                                break           # 本段被再次切分 → 到界即停
+                            if len(buf) > room:
+                                buf = buf[:room]
+                            if inplace:
+                                fobj.seek(seg.start + seg.done)
+                            fobj.write(buf)
+                            n = len(buf)
+                            seg.done += n
+                            e["done"] += n
+                        if n:
+                            self._throttle(n)   # 全局限速（未设置时为空操作）
+                        seg.last_progress = time.time()
+                        got_flag["n"] += n
                 finally:
                     self._unreg(e["id"], r)
                     seg.resp = None
                     watchdog.cancel()
         except _Stuck:
             raise TimeoutError(f"连接 {FIRSTBYTE_TIMEOUT} 秒无数据")
+        finally:
+            if fobj is not None:
+                try:
+                    fobj.close()
+                except OSError:
+                    pass
 
     def _assemble(self, part: Path, e: dict) -> None:
         pass

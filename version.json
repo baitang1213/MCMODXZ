@@ -1,7 +1,7 @@
 {
- "version": "1.51.5",
- "notes": "v1.51.5 修复：下载管理面板因未定义的 fmtBytes 函数整段渲染失败，表现为点「下载」后仍显示「暂无下载任务」（任务其实在后台下载）。已修正并逐项验证。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.5/MCMODXZ-Setup-1.51.5.exe",
- "sha256": "4a79e9faddcfaad6d4cb95cc1ebaf8a5a04e956b48c150a93c6d10977708a71d",
- "size": 39822630
+ "version": "1.51.6",
+ "notes": "v1.51.6 下载提速：①原地写入（预分配 + 各段写自己偏移），取消合并整份重写，磁盘占用 2×→1×；②按站点分档：GB 每段256KB/最多192并发，Nexus 每段1MB/最多24并发；③慢站32KB小块读、快站256KB大块读；④死镜像首响超时 20s→6s；⑤<1KB 错误页直接判失败。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.6/MCMODXZ-Setup-1.51.6.exe",
+ "sha256": "d0c7c0a5b88e1b4fe0083848761703681f85ebe6c4f93797307ca40aa626d068",
+ "size": 39824348
 }
