@@ -1,7 +1,7 @@
 {
- "version": "1.51.4",
- "notes": "v1.51.4 下载与缓存升级：①下载支持断点续传（暂停/继续、关掉应用重开后也能接着下，分片进度落盘）；②新增全局限速与下载队列（速度/剩余时间/暂停）；③缩略图改为分桶存放并加容量上限自动淘汰；④搜索改用 FTS5 全文索引（中英文子串），旧库自动建索引；⑤筛选条件会记住，重开窗口不变。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.4/MCMODXZ-Setup-1.51.4.exe",
- "sha256": "9a71c8adec3563f3fa2f598ea9c5995f380f6ddf502b4615a916e91c547600a4",
- "size": 39822927
+ "version": "1.51.5",
+ "notes": "v1.51.5 修复：下载管理面板因未定义的 fmtBytes 函数整段渲染失败，表现为点「下载」后仍显示「暂无下载任务」（任务其实在后台下载）。已修正并逐项验证。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.5/MCMODXZ-Setup-1.51.5.exe",
+ "sha256": "4a79e9faddcfaad6d4cb95cc1ebaf8a5a04e956b48c150a93c6d10977708a71d",
+ "size": 39822630
 }

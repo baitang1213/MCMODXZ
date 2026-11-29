@@ -2114,7 +2114,7 @@ async function renderDownloads() {
       const stateTxt = ({ queued: "排队中", downloading: "下载中", paused: "已暂停", interrupted: "已中断（可继续）", done: "完成", failed: "失败", cancelled: "已取消" })[x.state] || x.state;
       const spd = x.rate_bps ? ` · ${(x.rate_bps / 1024).toFixed(0)} KB/s` : "";
       const eta = x.eta_s != null && x.state === "downloading" && x.rate_bps ? ` · 剩余 ${fmtDur(x.eta_s)}` : "";
-      const sz = x.size ? ` · ${fmtBytes(x.done)}/${fmtBytes(x.size)}` : (x.done ? ` · ${fmtBytes(x.done)}` : "");
+      const sz = x.size ? ` · ${fmtSize(x.done)}/${fmtSize(x.size)}` : (x.done ? ` · ${fmtSize(x.done)}` : "");
       let btns = "";
       if (x.state === "downloading" || x.state === "queued") {
         btns = `<button class="btn xs ghost" data-dlpause="${x.id}">暂停</button>
