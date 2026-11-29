@@ -32,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.7"
+APP_VERSION = "1.51.8"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -732,6 +732,7 @@ def make_handler(ctx: AppContext):
                 if path == "/api/downloads":
                     return self._json({"downloads": ctx.downloads.list(),
                                        "dir": str(ctx.downloads.download_dir()),
+                                       "route": ctx.store.get_meta("dl_route") or "auto",
                                        "rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024})
                 if path == "/api/mods":
                     page = int(self._g(qs, "page", "1") or 1)
@@ -953,6 +954,12 @@ def make_handler(ctx: AppContext):
                     if auto_sync is not None:
                         ctx.store.set_meta("auto_sync_daily",
                                            "1" if str(auto_sync) in ("1", "true", "True") else "0")
+                    route = body.get("dl_route")
+                    if route is not None:
+                        route = str(route).strip().lower()
+                        if route not in ("auto", "direct", "proxy"):
+                            route = "auto"
+                        ctx.store.set_meta("dl_route", route)
                     upd = body.get("update_url")
                     if upd is not None:
                         ctx.store.set_meta("update_url", str(upd).strip()[:300])

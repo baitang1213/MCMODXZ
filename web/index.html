@@ -593,6 +593,14 @@
         <input id="setDlRate" type="number" min="0" step="100" placeholder="0" style="flex:1">
         <button id="setDlRateSave" class="btn">保存</button>
       </div>
+      <div class="row"><label>下载线路</label>
+        <select id="setDlRoute" style="flex:1">
+          <option value="auto">自动（实测直连/代理，谁快用谁）</option>
+          <option value="direct">只用直连</option>
+          <option value="proxy">只用系统代理</option>
+        </select>
+        <button class="btn xs" id="setDlRouteSave">保存</button>
+      </div>
     </div>
 
     <div class="sec-title">线路测速</div>
@@ -1883,6 +1891,7 @@ function openSettings() {
     if (i && !i.value && Date.now() - (window._dlDirTouchTs || 0) > 60000) i.value = d.dir || "";
     const r = $("#setDlRate");
     if (r && d.rate_limit_kb != null && !r.value) r.value = d.rate_limit_kb || 0;
+    const rs = $("#setDlRoute"); if (rs && d.route) rs.value = d.route;
   }).catch(() => {});
 }
 $("#setDlDirSave").onclick = async () => {
@@ -1897,6 +1906,13 @@ $("#setDlRateSave").onclick = async () => {
     const r = await post("/api/settings", { dl_rate_limit: kb });
     toast(kb ? `已限速 ${kb} KB/s` : "已取消限速", "ok");
     if (r && r.dl_rate_limit_kb != null) $("#setDlRate").value = r.dl_rate_limit_kb;
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#setDlRouteSave").onclick = async () => {
+  try {
+    const v = $("#setDlRoute").value;
+    await post("/api/settings", { dl_route: v });
+    toast(v === "auto" ? "已设为自动选线" : (v === "proxy" ? "已设为只用系统代理" : "已设为只用直连"), "ok");
   } catch (e) { toast(e.message, "err"); }
 };
 $("#chkAutoSync").onchange = async () => {

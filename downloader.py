@@ -36,6 +36,7 @@ CHUNK_SLOW = 32768             # 慢速站点小块读：断流/看门狗更灵�
 CHUNK_FAST = 262144            # 快速站点大块读：少 syscall、少 GIL 争用
 SEG_MIN_BYTES = 1 * 1024 * 1024   # 单段最小 1MB（再小就是建连开销大于收益）
 PER_CONN_SLOW = 200 * 1024
+PROXY_MAX_SEGS = 32      # 走代理时的并发上限（实测代理聚合在 32 并发就接近饱和）
 MONITOR_EVERY = 3.0
 FIRSTBYTE_TIMEOUT = 25
 SEG_STALL_CLOSE = 40           # 单段 40 秒零字节才强关重连（12 秒会误杀慢连接）
@@ -654,12 +655,51 @@ class DownloadManager:
                                   f"https://files.gamebanana.com/mods/{sfile}"))
             except Exception:  # noqa: BLE001
                 pass
-        chain.append(("下载页链接", e["url"]))
+        # /dl/ 形式的下载页链接：猜出来的 files.gamebanana.com 地址几乎必 404，跳过省时间
+        if "/dl/" not in (e.get("url") or ""):
+            chain.append(("下载页链接", e["url"]))
+        else:
+            chain.insert(0, ("下载页链接", e["url"]))
         seen, out = set(), []
         for tag, u in chain:
             if u and u not in seen:
                 seen.add(u)
                 out.append((tag, u))
+        return out
+
+    def _route_order(self, e: dict) -> list:
+        """返回 (标签, opener) 的尝试顺序。支持 meta dl_route=auto|direct|proxy。"""
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        proxied = urllib.request.build_opener()          # 系统代理（Clash 等）
+        mode = (self.store.get_meta("dl_route") or "auto").strip().lower()
+        if mode == "proxy":
+            return [("代理", proxied)]
+        if mode == "direct":
+            return [("直连", direct)]
+        # auto：两条线路各取 64KB 实测，谁快用谁（HEAD 探测不可靠：直连能握手但 GET 被限速）
+        res = []
+        for tag, op in (("直连", direct), ("代理", proxied)):
+            t0 = time.time()
+            try:
+                h = {"User-Agent": UA, "Range": "bytes=0-65535"}
+                with op.open(urllib.request.Request(e["url"], headers=h), timeout=6) as r:
+                    n = 0
+                    while n < 65536:
+                        b = r.read(16384)
+                        if not b:
+                            break
+                        n += len(b)
+                if n >= 16384:
+                    res.append((time.time() - t0, tag, op))
+            except Exception:  # noqa: BLE001
+                pass
+        if not res:
+            return [("直连", direct), ("代理", proxied)]
+        res.sort(key=lambda x: x[0])
+        out = [(tag, op) for _, tag, op in res]
+        for tag, op in (("直连", direct), ("代理", proxied)):
+            if all(t != tag for t, _ in out):
+                out.append((tag, op))
         return out
 
     def _resolve_sfile(self, mod_id: int, dl_url: str) -> str | None:
@@ -723,18 +763,15 @@ class DownloadManager:
             self._ensure_tmp_dir(e)            # 兜底：目录被外部清掉则重建（失败回退 .part）
             part = self._payload_path(e)
             chain = self._build_chain(e)
-            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            proxied = urllib.request.build_opener()
             finished = False
+            _order = self._route_order(e)      # 每条链路复用同一探测结果，避免反复白等
             for tag, url in chain:
-                attempts = [("直连", direct)]
-                if tag != "存储直链":
-                    attempts.append(("代理", proxied))
+                attempts = _order
                 for via, opener in attempts:
                     if self._stopped(e):
                         break
                     try:
-                        self._download_with(opener, e, part, url)
+                        self._download_with(opener, e, part, url, via=via)
                         e["state"] = "done"
                         e["via"] = f"{tag}·{via}"
                         e["phase"] = "完成"
@@ -780,7 +817,7 @@ class DownloadManager:
         finally:
             self._runners.pop(did, None)
 
-    def _download_with(self, opener, e: dict, part: Path, url: str) -> None:
+    def _download_with(self, opener, e: dict, part: Path, url: str, via: str = "") -> None:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with opener.open(req, timeout=6) as r:
             self._reg(e["id"], r)
@@ -809,7 +846,7 @@ class DownloadManager:
                 if want and size and abs(size - want) > max(65536, want * 0.02):
                     raise ValueError(f"文件大小不符：期望 {want} 字节，实际 {size} 字节（可能被截断）")
                 if size >= MULTI_MIN and (r.headers.get("Accept-Ranges", "").lower() == "bytes"):
-                    self._multi_segment(opener, e, part, url, size)
+                    self._multi_segment(opener, e, part, url, size, via=via)
                 else:
                     e["phase"] = "下载中"
                     e["rate_bps"] = 0
@@ -828,10 +865,12 @@ class DownloadManager:
             finally:
                 self._unreg(e["id"], r)
 
-    def _multi_segment(self, opener, e: dict, part: Path, url: str, size: int) -> None:
+    def _multi_segment(self, opener, e: dict, part: Path, url: str, size: int, via: str = "") -> None:
         # 站点策略：GB 每连接被限到 15~25KB/s（并发近似线性），Nexus CDN 不限单连接（少而稳更快）。
         is_gb = self._is_gb(url)
         host_cap = SEG_MAX_GB if is_gb else SEG_MAX_NEXUS
+        if via == "代理":
+            host_cap = min(host_cap, PROXY_MAX_SEGS)   # 代理带宽是瓶颈，开太多连接只会互相挤
         chunk_sz = CHUNK_SLOW if is_gb else CHUNK_FAST
         with self.lock:
             active = sum(1 for x in self.items.values() if x.get("state") == "downloading")

@@ -1,7 +1,7 @@
 {
- "version": "1.51.7",
- "notes": "v1.51.7 下载提速（修正上一版并发偏保守）：GB 按约128KB一段直接铺满并发（实测聚合吞吐随并发近似线性：32并发0.15 / 64并发0.48 / 96并发0.88 MB/s），最多192并发；写入改为无缓冲随机写。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.7/MCMODXZ-Setup-1.51.7.exe",
- "sha256": "6d77c1928bea840a9c90d3015b68165661a1d7cb3089ea3ad51a8ff82ab9a556",
- "size": 39824606
+ "version": "1.51.8",
+ "notes": "v1.51.8 代理支持：①新增「下载线路」设置（自动/直连/系统代理）；②自动模式实测两条线路各 64KB，谁快用谁；③走代理时并发收紧到32；④每条链路只探测一次线路、/dl/ 链接跳过必404的猜测地址，总耗时从100秒级降到30秒级。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.8/MCMODXZ-Setup-1.51.8.exe",
+ "sha256": "d7951e27f81c00754afaa44b366a025c7035f938d95766f9341022485af35c4a",
+ "size": 39824136
 }
