@@ -7,12 +7,43 @@
 """
 from __future__ import annotations
 
+import base64
 import calendar
 import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
+
+
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    """调用 Windows DPAPI：加密/解密只对「当前用户+当前机器」有效。
+
+    拷走数据库文件到别的机器或别的账户解不开，避免明文 API Key 泄漏。
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_in = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = DATA_BLOB()
+    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    # 两个函数的参数个数一致：(pDataIn, ppszDescr, pEntropy, pvReserved, pPrompt, flags, pDataOut)
+    if not fn(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise OSError("DPAPI 调用失败")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+_SECRET_PREFIX = "dpapi:"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mods (
@@ -887,3 +918,25 @@ class Store:
         conn.execute("INSERT INTO meta(k, v) VALUES(?,?) "
                      "ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, str(v)))
         conn.commit()
+
+    # -------------------------------------------------------------- 敏感值（DPAPI 加密）
+    def set_secret(self, k: str, value: str) -> None:
+        """存敏感值：Windows 上用 DPAPI 加密后 base64 入库；失败则退回明文。"""
+        v = str(value or "")
+        if not v:
+            return self.set_meta(k, "")
+        try:
+            enc = base64.b64encode(_dpapi(v.encode("utf-8"), True)).decode("ascii")
+            self.set_meta(k, _SECRET_PREFIX + enc)
+        except Exception:  # noqa: BLE001 —— 非 Windows / DPAPI 不可用时保持可用
+            self.set_meta(k, v)
+
+    def get_secret(self, k: str) -> str:
+        """读敏感值：兼容历史明文；加密值解不开时返回空串（视为未配置）。"""
+        raw = self.get_meta(k) or ""
+        if raw.startswith(_SECRET_PREFIX):
+            try:
+                return _dpapi(base64.b64decode(raw[len(_SECRET_PREFIX):]), False).decode("utf-8")
+            except Exception:  # noqa: BLE001
+                return ""
+        return raw

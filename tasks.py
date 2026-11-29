@@ -95,7 +95,12 @@ class TaskManager:
         return max(0, min(10, v))
 
     def _sync_worker(self) -> None:
-        """并行分页同步：线程数自动探测（起步 2，每连接吞吐仍高则增至 6）或手动固定。"""
+        """并行分页同步：线程数自动探测（起步 2，每连接吞吐仍高则增至 6）或手动固定。
+
+        增量优化：先只拉第 1 页。若本地已有上次同步时间，且第 1 页最晚的
+        `updated_ts` 都没有超过它，说明全站没有新增/变更 —— 直接结束，
+        省掉后面几十页的网络请求（每日自动同步最常见的情况）。
+        """
         setting = self._fetch_threads()
         auto = setting == 0
         start_n, cap = (2, 6) if auto else (max(1, min(6, setting)), min(6, setting))
@@ -105,6 +110,20 @@ class TaskManager:
         done = len(recs)
         self._set(total=total, done=done, message=f"共 {total} 条，开始同步…")
         pages_total = (total + PAGE_SIZE - 1) // PAGE_SIZE
+
+        # ---------- 增量判定：第 1 页是否全为旧数据 ----------
+        try:
+            last_sync = int(float(self.store.get_meta("last_sync_ts") or 0))
+        except (TypeError, ValueError):
+            last_sync = 0
+        if last_sync and recs and not self._stop.is_set():
+            newest = max(int(r.get("updated_ts") or 0) for r in recs)
+            if newest <= last_sync:
+                self.store.set_meta("last_sync_ts", str(int(time.time())))
+                self.store.set_meta("total_count", str(total))
+                self._set(done=done, message=f"无新增/变更（共 {total} 条），已跳过全量分页")
+                return
+
         if self._stop.is_set() or done >= total or pages_total <= 1:
             if not self._stop.is_set():
                 self.store.set_meta("last_sync_ts", str(int(time.time())))
@@ -243,7 +262,23 @@ class TaskManager:
         for mid in ids:
             q.put(mid)
         counters = {"done": 0, "ok": 0, "fail": 0}
+        failed_ids: list[int] = []
         lock = threading.Lock()
+
+        def fetch_one(client, mid) -> bool:
+            """抓单个 Mod 的文件信息：轻量接口优先，空/异常退回完整详情。"""
+            try:
+                try:
+                    detail = client.mod_files(mid)      # 轻量接口（1KB）
+                    if not (detail.get("files") or []):
+                        detail = client.mod_detail(mid)  # 空结果退回完整详情
+                except Exception:  # noqa: BLE001
+                    detail = client.mod_detail(mid)      # 轻量接口不可用退回
+                self.store.set_detail(detail)
+                return True
+            except Exception as e:  # noqa: BLE001  GBError 与其它异常一视同仁
+                self.store.set_error(mid, str(e))
+                return False
 
         def work() -> None:
             client = GameBananaClient(min_interval=self.client.min_interval)
@@ -252,25 +287,12 @@ class TaskManager:
                     mid = q.get_nowait()
                 except _queue.Empty:
                     return
-                try:
-                    try:
-                        detail = client.mod_files(mid)      # 轻量接口（1KB）
-                        if not (detail.get("files") or []):
-                            detail = client.mod_detail(mid)  # 空结果退回完整详情
-                    except Exception:  # noqa: BLE001
-                        detail = client.mod_detail(mid)      # 轻量接口不可用退回
-                    self.store.set_detail(detail)
-                    ok, fail = 1, 0
-                except GBError as e:
-                    self.store.set_error(mid, str(e))
-                    ok, fail = 0, 1
-                except Exception as e:  # noqa: BLE001
-                    self.store.set_error(mid, str(e))
-                    ok, fail = 0, 1
+                ok = fetch_one(client, mid)
                 with lock:
                     counters["done"] += 1
-                    counters["ok"] += ok
-                    counters["fail"] += fail
+                    counters["ok" if ok else "fail"] += 1
+                    if not ok:
+                        failed_ids.append(mid)
 
         threads: list[threading.Thread] = []
 
@@ -322,11 +344,33 @@ class TaskManager:
             t.join(timeout=3)
         with lock:
             d = dict(counters)
+            retry_list = list(failed_ids)
+
+        # ---------- 失败重试一轮（网络抖动/临时 5xx 很常见，隔 1.5s 再试一次即可救回） ----------
+        if retry_list and not self._stop.is_set():
+            self._set(done=d["done"], ok=d["ok"], fail=d["fail"],
+                      message=f"重试 {len(retry_list)} 个失败项…")
+            client = GameBananaClient(min_interval=self.client.min_interval)
+            recovered = 0
+            for i, mid in enumerate(retry_list, 1):
+                if self._stop.is_set():
+                    break
+                time.sleep(1.5)
+                if fetch_one(client, mid):
+                    recovered += 1
+                self._set(message=f"重试中 {i}/{len(retry_list)}（已救回 {recovered}）")
+            if recovered:
+                with lock:
+                    counters["ok"] += recovered
+                    counters["fail"] = max(0, counters["fail"] - recovered)
+                d = dict(counters)
+
         self._set(done=d["done"], ok=d["ok"], fail=d["fail"],
                   message=f"抓取结束（成功 {d['ok']}，失败 {d['fail']}，峰值 {peak} 线程）")
 
     def _links_worker_single(self, ids: list[int]) -> None:
         total, ok, fail = len(ids), 0, 0
+        failed: list[int] = []
         self._set(total=total, message=f"共 {total} 个，开始抓取…")
         for i, mid in enumerate(ids, 1):
             if self._stop.is_set():
@@ -338,8 +382,24 @@ class TaskManager:
             except GBError as e:
                 self.store.set_error(mid, str(e))
                 fail += 1
+                failed.append(mid)
             except Exception as e:  # noqa: BLE001
                 self.store.set_error(mid, str(e))
                 fail += 1
+                failed.append(mid)
             self._set(done=i, ok=ok, fail=fail, current=str(mid),
                       message=f"已处理 {i}/{total}（成功 {ok}，失败 {fail}）")
+        # 失败重试一轮
+        if failed and not self._stop.is_set():
+            self._set(message=f"重试 {len(failed)} 个失败项…")
+            for mid in list(failed):
+                if self._stop.is_set():
+                    break
+                time.sleep(1.5)
+                try:
+                    self.store.set_detail(self.client.mod_detail(mid))
+                    ok += 1
+                    fail = max(0, fail - 1)
+                except Exception as e:  # noqa: BLE001
+                    self.store.set_error(mid, str(e))
+            self._set(ok=ok, fail=fail)

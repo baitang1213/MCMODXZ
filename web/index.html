@@ -599,9 +599,13 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<script>window.__MCMX_TOKEN__ = "__MCMX_TOKEN_VALUE__";</script>
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
+const TOKEN = window.__MCMX_TOKEN__ || "";
+/* 统一带上会话令牌：本机其它网页/程序拿不到它，就无法调用 /api/* 操控应用 */
+const withTok = (headers) => Object.assign({}, headers || {}, TOKEN ? { "X-MCMX-Token": TOKEN } : {});
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 const fmtN = (n) => (n == null ? "—" : Number(n).toLocaleString("zh-Hans-CN"));
 const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("zh-Hans-CN") : "—";
@@ -693,6 +697,8 @@ function toast(msg, cls) {
 }
 
 async function api(path, opts) {
+  opts = opts || {};
+  opts.headers = withTok(opts.headers);
   const r = await fetch(path, opts);
   let data = null;
   try { data = await r.json(); } catch (e) { /* 非 JSON */ }
@@ -704,6 +710,22 @@ const post = (path, body) => api(path, {
   body: JSON.stringify(body || {})
 });
 
+/* 带令牌下载文件（导出 CSV/JSON 等）：导航式 location.href 无法加自定义头，改走 fetch+blob */
+async function downloadWithToken(path) {
+  const r = await fetch(path, { headers: withTok() });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const blob = await r.blob();
+  const cd = r.headers.get("Content-Disposition") || "";
+  let name = "download";
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
+  if (m) { try { name = decodeURIComponent(m[1]); } catch (e) { name = m[1]; } }
+  const a = document.createElement("a");
+  const u = URL.createObjectURL(blob);
+  a.href = u; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 15000);
+}
+
 /* 交给系统默认浏览器打开（保证用你已登录 Nexus 的浏览器；8 秒内同链接去重防连点） */
 const _recentOpen = {};
 function openExt(url) {
@@ -711,7 +733,7 @@ function openExt(url) {
   const now = Date.now();
   if (_recentOpen[url] && now - _recentOpen[url] < 8000) return;
   _recentOpen[url] = now;
-  fetch("/api/open?url=" + encodeURIComponent(url))
+  fetch("/api/open?url=" + encodeURIComponent(url), { headers: withTok() })
     .then(r => r.json())
     .then(d => { if (d && d.error) toast(d.error, "err"); })
     .catch(() => window.open(url, "_blank"));
@@ -1166,8 +1188,9 @@ function doExport(scope, format) {
     p.set("rated", S.rated); p.set("fetched", S.fetched);
   }
   if (scope === "ids") p.set("ids", [...S.selected].join(","));
-  window.location.href = "/api/export?" + p.toString();
-  toast("正在导出…已同时保存到 exports 目录", "ok");
+  downloadWithToken("/api/export?" + p.toString())
+    .then(() => toast("正在导出…已同时保存到 exports 目录", "ok"))
+    .catch((e) => toast("导出失败：" + e.message, "err"));
 }
 
 /* ---------------- 事件绑定 ---------------- */
@@ -1269,7 +1292,7 @@ $("#btnFetchSel").onclick = async () => {
 $("#btnCopySel").onclick = async () => {
   const ids = [...S.selected].join(",");
   try {
-    const r = await fetch("/api/links.txt?ids=" + ids);
+    const r = await fetch("/api/links.txt?ids=" + ids, { headers: withTok() });
     const text = await r.text();
     if (!text.trim()) { toast("所选 Mod 还没有抓取过链接，请先抓取", "err"); return; }
     copy(text, "已复制所选 Mod 的全部下载链接");
@@ -1649,8 +1672,9 @@ function nxExport(scope, format) {
     p.set("q", NX.q); p.set("sort", NX.sort); p.set("files", NX.files); p.set("adult", NX.adult);
   }
   if (scope === "ids") p.set("ids", [...NX.selected].join(","));
-  window.location.href = "/api/nexus/export?" + p.toString();
-  toast("正在导出…已同时保存到 exports 目录", "ok");
+  downloadWithToken("/api/nexus/export?" + p.toString())
+    .then(() => toast("正在导出…已同时保存到 exports 目录", "ok"))
+    .catch((e) => toast("导出失败：" + e.message, "err"));
 }
 
 /* ---------------- Nexus 事件绑定 ---------------- */
@@ -1754,7 +1778,7 @@ $("#nxFetchSel").onclick = async () => {
 };
 $("#nxCopySel").onclick = async () => {
   try {
-    const r = await fetch("/api/nexus/links.txt?ids=" + [...NX.selected].join(","));
+    const r = await fetch("/api/nexus/links.txt?ids=" + [...NX.selected].join(","), { headers: withTok() });
     const text = await r.text();
     if (!text.trim()) { toast("所选 Mod 还没有文件信息，请先抓取", "err"); return; }
     copy(text, "已复制所选 Mod 的文件页链接");

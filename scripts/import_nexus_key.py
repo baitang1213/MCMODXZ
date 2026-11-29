@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -88,12 +89,27 @@ def app_alive(port: int) -> bool:
         return False
 
 
+def app_token(port: int) -> str:
+    """从应用首页注入的脚本里取会话令牌（/api/* 写操作需要）。"""
+    try:
+        with _opener().open(f"http://127.0.0.1:{port}/", timeout=8) as r:
+            m = re.search(r'window\.__MCMX_TOKEN__\s*=\s*"([^"]+)"',
+                          r.read().decode("utf-8", "replace"))
+            return m.group(1) if m else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def try_import(port: int, key: str) -> bool:
     """把 Key 写入应用并验证；返回是否成功。"""
+    headers = {"Content-Type": "application/json"}
+    tok = app_token(port)
+    if tok:
+        headers["X-MCMX-Token"] = tok
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/nexus/key",
         data=json.dumps({"api_key": key}).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
+        headers=headers, method="POST")
     try:
         with _opener().open(req, timeout=45) as r:
             resp = json.loads(r.read().decode("utf-8"))

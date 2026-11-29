@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import secrets
 import sys
 import sqlite3
 import threading
@@ -31,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.2"
+APP_VERSION = "1.51.3"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -361,6 +362,9 @@ class AppContext:
         self.exports_dir = Path(exports_dir)
         self.nexus_factory = nexus_factory
         self.thumbs = thumbs
+        # 每次启动生成一次性会话令牌：页面从 / 注入，之后所有 /api/* 写操作都要带上。
+        # 目的：即使本机有别的网页/程序能连到 127.0.0.1，也拿不到令牌，无法操控应用。
+        self.token = secrets.token_urlsafe(24)
         self.downloads = DownloadManager(
             Path(downloads_dir) if downloads_dir else Path(web_dir).parent / "downloads",
             store)
@@ -525,6 +529,35 @@ def make_handler(ctx: AppContext):
         def log_message(self, fmt, *args):  # 静默访问日志
             pass
 
+        # -------------------------------------------------- 本地接口防护
+        _TOKEN_FREE = ("/api/health",)            # 供「防双开」探测，只读
+        _TOKEN_FREE_PREFIX = ("/api/thumb/",)     # <img src> 无法附加自定义请求头
+
+        def _host_ok(self) -> bool:
+            """Host 白名单：阻断 DNS rebinding（攻击域解析到 127.0.0.1 后冒充同源）。"""
+            host = (self.headers.get("Host") or "").strip()
+            if not host:
+                return False
+            h = host.rsplit(":", 1)[0].strip().strip("[]").lower()
+            return h in ("127.0.0.1", "localhost", "::1")
+
+        def _deny(self, why: str):
+            self._json({"error": "forbidden", "detail": why}, 403)
+
+        def _guard(self, path: str) -> bool:
+            """Host 校验 + 会话令牌（防 CSRF / 本机其它程序操控）。返回 True=放行。"""
+            if not self._host_ok():
+                self._deny("host")
+                return False
+            if not path.startswith("/api/"):
+                return True
+            if path in self._TOKEN_FREE or path.startswith(self._TOKEN_FREE_PREFIX):
+                return True
+            if not ctx.token or (self.headers.get("X-MCMX-Token") or "").strip() != ctx.token:
+                self._deny("token")
+                return False
+            return True
+
         def _bytes(self, body: bytes, mime: str, code: int = 200, filename: str | None = None):
             self.send_response(code)
             self.send_header("Content-Type", mime)
@@ -596,7 +629,10 @@ def make_handler(ctx: AppContext):
             p = ctx.web_dir / "index.html"
             if not p.exists():
                 return self._text("index.html 缺失", code=500)
-            self._bytes(p.read_bytes(), "text/html; charset=utf-8")
+            html_txt = p.read_text(encoding="utf-8", errors="replace")
+            # 把本次启动的会话令牌注入页面（页面里以 __MCMX_TOKEN_VALUE__ 占位）
+            html_txt = html_txt.replace("__MCMX_TOKEN_VALUE__", ctx.token)
+            self._bytes(html_txt.encode("utf-8"), "text/html; charset=utf-8")
 
         # ---------------------------------------------------------- GET
         def do_GET(self):
@@ -604,6 +640,8 @@ def make_handler(ctx: AppContext):
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
             try:
+                if not self._guard(path):
+                    return
                 if path in ("/", "/index.html"):
                     return self._serve_index()
                 if path == "/favicon.ico":
@@ -658,10 +696,17 @@ def make_handler(ctx: AppContext):
                         return self._json({"configured": True, "current": APP_VERSION,
                                            "error": "清单不可达 " + "; ".join(errors)[:200]})
                     latest = str(best.get("version") or "")
+                    sha = str(best.get("sha256") or "").strip().lower()
+                    newer = _vkey(latest) > _vkey(APP_VERSION)
+                    if newer and len(sha) == 64:
+                        # 记住本次认可的安装包指纹，/api/update/install 时强校验
+                        ctx.store.set_meta("pending_update_version", latest)
+                        ctx.store.set_meta("pending_update_sha256", sha)
                     return self._json({"configured": True, "current": APP_VERSION,
                                        "latest": latest,
-                                       "newer": _vkey(latest) > _vkey(APP_VERSION),
+                                       "newer": newer,
                                        "notes": str(best.get("notes") or "")[:200],
+                                       "sha256": sha,
                                        "url": str(best.get("url") or "")})
 
                 if path == "/api/health":
@@ -741,6 +786,8 @@ def make_handler(ctx: AppContext):
             path = parsed.path
             body = self._read_json()
             try:
+                if not self._guard(path):
+                    return
                 if path == "/api/sync":
                     ctx.tasks.start_sync()
                     return self._json({"started": True, "task": ctx.tasks.status()}, 202)
@@ -815,6 +862,26 @@ def make_handler(ctx: AppContext):
                     if not (pth and os.path.isfile(pth) and bn.startswith("mcmodxz-")
                             and bn.endswith(".exe")):
                         return self._json({"error": "安装包路径无效"}, 400)
+                    # 只允许启动「下载目录」里的文件，杜绝任意路径 exe 执行
+                    try:
+                        dl_dir = Path(ctx.downloads.download_dir()).resolve()
+                        if Path(pth).resolve().parent != dl_dir:
+                            return self._json({"error": "安装包必须位于下载目录内"}, 400)
+                    except OSError:
+                        return self._json({"error": "安装包路径无效"}, 400)
+                    # 清单里带 sha256 时强制校验，防止被替换的安装包被执行
+                    want = (ctx.store.get_meta("pending_update_sha256") or "").strip().lower()
+                    if len(want) == 64:
+                        h = hashlib.sha256()
+                        try:
+                            with open(pth, "rb") as fh:
+                                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                                    h.update(chunk)
+                        except OSError as e:  # noqa: BLE001
+                            return self._json({"error": f"读取安装包失败：{e}"}, 400)
+                        if h.hexdigest().lower() != want:
+                            return self._json(
+                                {"error": "安装包校验失败（sha256 不匹配），已拒绝运行"}, 400)
                     import threading as _th
                     def _launch():
                         time.sleep(0.8)          # 给响应留出送达时间
@@ -1043,7 +1110,7 @@ def make_handler(ctx: AppContext):
 
         def _nexus_get(self, path: str, qs: dict):
             if path == "/api/nexus/settings":
-                key = ctx.store.get_meta("nexus_api_key") or ""
+                key = ctx.store.get_secret("nexus_api_key") or ""
                 hint = ("…" + key[-4:]) if len(key) >= 8 else ("已保存" if key else "")
                 try:
                     rate = json.loads(ctx.store.get_meta("nexus_rate_info") or "{}")
@@ -1323,7 +1390,7 @@ def make_handler(ctx: AppContext):
                 return self._json({"error": "缺少 mod_id / file_id 参数"}, 400)
             mid, fid = int(mid), int(fid)
             manual = NexusClient.manual_file_url(mid, fid)
-            if not (ctx.store.get_meta("nexus_api_key") or ""):
+            if not (ctx.store.get_secret("nexus_api_key") or ""):
                 return self._json({
                     "ok": False, "reason": "no_key", "manual_url": manual,
                     "message": "未配置 API Key：配置 Key 且账号为 Premium 后可经接口获取直链；"
@@ -1434,7 +1501,7 @@ def make_handler(ctx: AppContext):
                     info = nx.validate_key()
                 except (NexusAuthError, NexusError) as e:
                     return self._json({"error": f"Key 校验失败：{e}"}, 400)
-                ctx.store.set_meta("nexus_api_key", key)
+                ctx.store.set_secret("nexus_api_key", key)
                 ctx.store.set_meta("nexus_user_name", str(info.get("name") or ""))
                 ctx.store.set_meta("nexus_is_premium", "1" if info.get("is_premium") else "0")
                 return self._json({"ok": True, "user": info.get("name"),

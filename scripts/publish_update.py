@@ -32,7 +32,18 @@ notes = sys.argv[1] if len(sys.argv) > 1 else f"MCMODXZ v{ver}"
 fname = f"MCMODXZ-{ver}安装程序.exe"     # 版本化文件名：一眼识别最新
 sp = urllib.parse.urlsplit(f"https://gitee.com/{REPO}/releases/download/v{ver}/{fname}")
 url_enc = urllib.parse.urlunsplit((sp.scheme, sp.netloc, urllib.parse.quote(sp.path), "", ""))
-manifest = {"version": ver, "notes": notes, "url": url_enc}
+
+# 安装包指纹：清单里带上 sha256 与大小，客户端下载后强校验，防止安装包被替换
+import hashlib as _hl
+from pathlib import Path as _P
+_asset = _P("E:/MCXZQ/MCMODXZ-安装程序.exe")
+_hash = _hl.sha256()
+with _asset.open("rb") as _f:
+    for _chunk in iter(lambda: _f.read(1 << 20), b""):
+        _hash.update(_chunk)
+manifest = {"version": ver, "notes": notes, "url": url_enc,
+            "sha256": _hash.hexdigest(), "size": _asset.stat().st_size}
+print(f"   安装包 sha256={manifest['sha256'][:16]}… size={manifest['size']}")
 
 # 2) 上传/更新清单
 content = base64.b64encode(

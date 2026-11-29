@@ -323,7 +323,7 @@ def main() -> int:
 
     def nexus_factory():
         """按当前配置懒创建 Nexus 客户端（Key 可在界面中修改）。"""
-        return NexusClient(api_key=store.get_meta("nexus_api_key") or "",
+        return NexusClient(api_key=store.get_secret("nexus_api_key") or "",
                            min_interval=client.min_interval)
 
     tasks = TaskManager(store, client, nexus_factory)

@@ -1,5 +1,7 @@
 {
- "version": "1.51.2",
- "notes": "v1.51.2 更新：①「全部角色」下拉按首字母分组（A–Z），组内与组间稳定排序，不再随 Mod 数量乱序；②更新源支持 Gitee + GitHub 双通道自动回退，任一可达即可收到更新。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.2/MCMODXZ-Setup-1.51.2.exe"
+ "version": "1.51.3",
+ "notes": "v1.51.3 安全与效率更新：①本地接口加固（Host 白名单防 DNS rebinding、一次性会话令牌、安装包必须位于下载目录且校验 sha256）；②Nexus API Key 改为 DPAPI 加密存储；③每日同步支持增量早停（无变更时只请求 1 页）；④抓取失败的 Mod 自动重试一轮。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.3/MCMODXZ-Setup-1.51.3.exe",
+ "sha256": "fa75a06af52ff80c0461ee2fc7bab0a1abda462c5c02ecdafc31c6e5432d2903",
+ "size": 39811807
 }
