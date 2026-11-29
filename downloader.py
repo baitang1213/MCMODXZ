@@ -99,7 +99,18 @@ class DownloadManager:
         self.store = store
         self.items: dict[str, dict] = {}
         self.lock = threading.Lock()
-        self._responses: dict[str, list] = {}     # did -> [response]（取消时强关）
+        self._responses: dict[str, list] = {}     # did -> [response]（取消/暂停时强关）
+        self._runners: dict[str, threading.Thread] = {}   # did -> 当前下载线程（暂停/恢复用）
+        # 全局限速令牌桶（0 = 不限速）
+        self._rate_limit_bps = 0
+        self._rl_lock = threading.Lock()
+        self._rl_tokens = 0.0
+        self._rl_last = time.time()
+        if store is not None:
+            try:
+                self._rate_limit_bps = max(0, int(store.get_meta("dl_rate_limit") or 0))
+            except (TypeError, ValueError):
+                self._rate_limit_bps = 0
         # 延迟清扫：启动 3 分钟后删除下载目录里的更新安装包残留
         # （刚装的版本已确认运行；此后新下载的安装包 mtime 更新，不受影响）
         threading.Thread(target=self._delayed_installer_sweep, daemon=True).start()
@@ -158,6 +169,8 @@ class DownloadManager:
         known_paths = set()
         try:
             for rec in self.store.dl_load():
+                if rec.get("id") in self.items:      # 本次启动后新入队/在跑的任务，别被"恢复"覆盖
+                    continue
                 for k, v in (("rate_bps", 0), ("eta_s", None), ("error", ""), ("via", ""),
                              ("tmp_dir", ""), ("tmp_note", ""), ("needs_probe", False),
                              ("orig_name", rec.get("name")), ("orig_path", rec.get("path")),
@@ -250,6 +263,76 @@ class DownloadManager:
         td = e.get("tmp_dir") or ""
         return (Path(td) / "payload") if td else Path(e["path"] + ".part")
 
+    # --------------------------------------------------------- 断点续传：分段布局落盘
+    @staticmethod
+    def _plan_file(e: dict) -> Path | None:
+        td = e.get("tmp_dir") or ""
+        return (Path(td) / "segplan.json") if td else None
+
+    def _save_plan(self, e: dict, segs: list, size: int) -> None:
+        pf = self._plan_file(e)
+        if not pf:
+            return
+        try:
+            data = {"url": e.get("url"), "size": int(size),
+                    "segs": [{"i": s.idx, "s": s.start, "e": s.end} for s in segs]}
+            tmp = pf.parent / (pf.name + ".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, pf)
+        except OSError:
+            pass
+
+    def _load_plan(self, e: dict, part: Path, size: int) -> list | None:
+        """读取上次的分段布局；size 不一致就作废（文件被换过）。done 由分片文件实际大小推出。"""
+        pf = self._plan_file(e)
+        if not pf or not pf.exists():
+            return None
+        try:
+            data = json.loads(pf.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return None
+        try:
+            if int(data.get("size") or 0) != int(size):
+                return None
+            segs = []
+            for it in data.get("segs") or []:
+                i, s0, e0 = int(it["i"]), int(it["s"]), int(it["e"])
+                if s0 < 0 or e0 < s0 or e0 >= size:
+                    return None
+                seg = _Seg(i, s0, e0, str(part) + f".s{i}")
+                sp = Path(seg.path)
+                if sp.exists():
+                    seg.done = max(0, min(sp.stat().st_size, e0 - s0 + 1))
+                segs.append(seg)
+            return segs or None
+        except (KeyError, TypeError, ValueError, OSError):
+            return None
+
+    @staticmethod
+    def _stopped(e: dict) -> bool:
+        """用户按下取消或暂停 —— 工作线程据此停下（两种都保留已下载进度）。"""
+        return e.get("state") in ("cancelled", "paused")
+
+    # --------------------------------------------------------- 全局限速
+    def set_rate_limit(self, bps: int) -> None:
+        self._rate_limit_bps = max(0, int(bps or 0))
+        with self._rl_lock:
+            self._rl_tokens = 0.0
+            self._rl_last = time.time()
+
+    def _throttle(self, n: int) -> None:
+        lim = self._rate_limit_bps
+        if lim <= 0 or n <= 0:
+            return
+        with self._rl_lock:
+            now = time.time()
+            self._rl_tokens = min(float(lim), self._rl_tokens + (now - self._rl_last) * lim)
+            self._rl_last = now
+            self._rl_tokens -= n
+            deficit = -self._rl_tokens
+        if deficit > 0:
+            time.sleep(min(2.0, deficit / lim))
+
     def list(self) -> list[dict]:
         with self.lock:
             items = [dict(e) for e in self.items.values()]
@@ -264,10 +347,12 @@ class DownloadManager:
         临时布局：<下载目录>/.mcmx_tmp/<任务id>/{payload, payload.sN}
         """
         with self.lock:     # 现取活跃任务，不用 list() 的旧快照（避免误删刚入表的任务目录）
-            active_ids = {did for did, e in self.items.items()
-                          if e.get("state") in ("queued", "downloading")}
-            active_paths = {e.get("path") for did, e in self.items.items()
-                            if e.get("state") in ("queued", "downloading")}
+            # 除已完成/已取消外，暂停/中断/失败的任务都保留临时目录，供断点续传
+            keep_ids = {did for did, e in self.items.items()
+                        if e.get("state") not in ("done", "cancelled")}
+            keep_paths = {e.get("path") for did, e in self.items.items()
+                          if e.get("state") not in ("done", "cancelled")}
+        active_ids, active_paths = keep_ids, keep_paths
         d = self.download_dir()
         try:
             # 更新安装包残留：启动 60 秒前就在的 MCMODXZ-*.exe = 已安装完的旧包，删除
@@ -372,6 +457,39 @@ class DownloadManager:
         self._cleanup_temp_async(e)
         return True
 
+    def pause(self, did: str) -> bool:
+        """暂停：置状态并强关连接（分片进度保留，可继续）。"""
+        with self.lock:
+            e = self.items.get(did)
+            if not e or e["state"] not in ("queued", "downloading"):
+                return False
+            e["state"] = "paused"
+            e["phase"] = "已暂停"
+            e["rate_bps"] = 0
+            e["eta_s"] = None
+            rs = list(self._responses.get(did) or [])
+        for r in rs:
+            threading.Thread(target=_safe_close, args=(r,), daemon=True).start()
+        self._persist(e)
+        return True
+
+    def resume(self, did: str) -> bool:
+        """继续：从暂停/中断/失败处按已下载分片续传。"""
+        with self.lock:
+            e = self.items.get(did)
+            if not e or e["state"] not in ("paused", "interrupted", "failed"):
+                return False
+            old = self._runners.get(did)
+            e["state"] = "queued"
+            e["phase"] = "继续下载…"
+            e["error"] = ""
+            e["rate_bps"] = 0
+        if old is not None and old.is_alive():
+            old.join(timeout=12)          # 等上一个线程真正退出，避免两个 _run 同时写分片
+        self._persist(e)
+        threading.Thread(target=self._run, args=(did,), daemon=True).start()
+        return True
+
     def delete(self, did: str) -> bool:
         """移除任务记录；进行中的任务会先取消并清理临时文件（已完成文件保留）。"""
         with self.lock:
@@ -379,6 +497,7 @@ class DownloadManager:
             if not e:
                 return False
             was_active = e["state"] in ("queued", "downloading")
+            need_clean = e["state"] != "done"      # 未完成的任务删除时一并清掉分片
             rs = []
             if was_active:
                 e["state"] = "cancelled"
@@ -392,7 +511,7 @@ class DownloadManager:
                     pass
         for r in rs:
             threading.Thread(target=_safe_close, args=(r,), daemon=True).start()
-        if was_active:
+        if need_clean:
             self._cleanup_temp_async(e)
         return True
 
@@ -531,6 +650,7 @@ class DownloadManager:
         raise RuntimeError(f"ProfilePage 获取失败：{last}")
 
     def _run(self, did: str) -> None:
+        self._runners[did] = threading.current_thread()
         try:
             e = self.items.get(did)
             if not e:
@@ -578,7 +698,7 @@ class DownloadManager:
                 if tag != "存储直链":
                     attempts.append(("代理", proxied))
                 for via, opener in attempts:
-                    if e["state"] == "cancelled":
+                    if self._stopped(e):
                         break
                     try:
                         self._download_with(opener, e, part, url)
@@ -592,7 +712,9 @@ class DownloadManager:
                         finished = True
                         break
                     except _Cancelled:
-                        e["state"] = "cancelled"
+                        if e.get("state") != "paused":
+                            e["state"] = "cancelled"
+                            e["phase"] = "已取消"
                         self._persist(e)
                         break
                     except Exception as ex:  # noqa: BLE001
@@ -600,7 +722,7 @@ class DownloadManager:
                         e["done"] = 0
                         e["phase"] = "连接失败，尝试下一个源…"
                         continue
-                if finished or e["state"] == "cancelled":
+                if finished or self._stopped(e):
                     break
             if not finished and e["state"] == "downloading":
                 e["state"] = "failed"
@@ -608,10 +730,10 @@ class DownloadManager:
                 e["phase"] = "失败"
             with self.lock:
                 self._responses.pop(did, None)
-            # 成功：payload 已被 os.replace 成最终文件，临时目录随之删除；
-            # 失败/取消：整目录删除；句柄未释放（Windows）→ 延迟重试，兜底由 _sweep_orphans
-            if self._cleanup_temp(e) > 0:
-                self._cleanup_temp_async(e)
+            # 成功/明确取消才清临时目录；暂停/中断/失败保留，以便断点续传
+            if e.get("state") in ("done", "cancelled"):
+                if self._cleanup_temp(e) > 0:
+                    self._cleanup_temp_async(e)
 
         except Exception as ex:  # noqa: BLE001  顶层兜底：任何崩溃显式失败，不静默卡住
             with self.lock:
@@ -621,12 +743,9 @@ class DownloadManager:
                     self._persist(e)
                     e["error"] = str(ex)[:120]
                     e["phase"] = f"失败：{str(ex)[:60]}"
-            if e:                              # 崩溃路径也要收尾，别把半成品留在临时目录
-                try:
-                    if self._cleanup_temp(e) > 0:
-                        self._cleanup_temp_async(e)
-                except Exception:  # noqa: BLE001
-                    pass
+            # 保留分片文件，用户可点「继续」断点续传；不在此清理
+        finally:
+            self._runners.pop(did, None)
 
     def _download_with(self, opener, e: dict, part: Path, url: str) -> None:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
@@ -681,15 +800,27 @@ class DownloadManager:
             active = sum(1 for x in self.items.values() if x.get("state") == "downloading")
         budget = max(16, SEG_BUDGET // max(1, active))
         max_segs = max(2, min(SEG_MAX, size // SEG_MIN_BYTES, budget))
-        n_init = max_segs        # 起步即满并发：站点是每连接限速，慢慢爬升纯属白等
-        seg_size = size // n_init
-        segs: list[_Seg] = []
-        for i in range(n_init):
-            s = i * seg_size
-            en = (i + 1) * seg_size - 1 if i < n_init - 1 else size - 1
-            segs.append(_Seg(i, s, en, str(part) + f".s{i}"))
+
+        # ---------- 断点续传：优先复用上次的分段布局（分片文件还在就按已下字节续） ----------
+        segs = self._load_plan(e, part, size)
+        if segs:
+            resumed_done = sum(s.done for s in segs)
+            with self.lock:
+                e["done"] = resumed_done
+            next_idx = max((s.idx for s in segs), default=-1) + 1
+            max_segs = max(max_segs, len([s for s in segs if s.remaining > 0]) or 1)
+            e["phase"] = f"续传中（已完成 {resumed_done//1024} KB）"
+        else:
+            n_init = max_segs        # 起步即满并发：站点是每连接限速，慢慢爬升纯属白等
+            seg_size = size // n_init
+            segs = []
+            for i in range(n_init):
+                s = i * seg_size
+                en = (i + 1) * seg_size - 1 if i < n_init - 1 else size - 1
+                segs.append(_Seg(i, s, en, str(part) + f".s{i}"))
+            next_idx = n_init
+            self._save_plan(e, segs, size)
         threads: list[threading.Thread] = []
-        next_idx = n_init
 
         def spawn(seg: _Seg) -> None:
             t = threading.Thread(target=self._seg_worker,
@@ -705,7 +836,7 @@ class DownloadManager:
         stall_since = 0.0
         while True:
             time.sleep(MONITOR_EVERY)
-            if e["state"] == "cancelled":
+            if self._stopped(e):
                 raise _Cancelled()
             alive = [s for s in segs if s.remaining > 0]
             if not alive:
@@ -752,6 +883,7 @@ class DownloadManager:
                     segs.append(nxt)
                     alive.append(nxt)
                     spawn(nxt)
+                self._save_plan(e, segs, size)
             e["rate_bps"] = int(rate)
             e["eta_s"] = int((size - now_done) / rate) if rate > 1024 else None
             e["phase"] = f"分段下载 · {len(alive)} 线程"
@@ -798,13 +930,13 @@ class DownloadManager:
         sp = Path(seg.path)
         fails = 0
         while True:
-            if e["state"] == "cancelled":
+            if self._stopped(e):
                 raise _Cancelled()
             before = seg.done
             try:
                 self._seg_attempt(opener, e, url, seg, sp, use_range)
             except _Cancelled:
-                raise
+                return                      # 暂停/取消：线程安静退出，进度已落盘
             except Exception:  # noqa: BLE001  断线/超时 → 从已下载字节续传重试
                 fails += 1
                 if fails > max_retry:
@@ -846,7 +978,7 @@ class DownloadManager:
                         raise ValueError(f"分段请求返回 {r.status}（不支持 Range）")
                     with open(sp, mode) as f:
                         while True:
-                            if e["state"] == "cancelled":
+                            if self._stopped(e):
                                 raise _Cancelled()
                             chunk = r.read(32768)   # 小块读：断流/看门狗更灵敏（单连接可能只有 2KB/s）
                             if not chunk:
@@ -863,6 +995,8 @@ class DownloadManager:
                                 n = len(chunk)
                                 seg.done += n
                                 e["done"] += n
+                            if n:
+                                self._throttle(n)   # 全局限速（未设置时为空操作）
                             seg.last_progress = time.time()
                             got_flag["n"] += n
                 finally:

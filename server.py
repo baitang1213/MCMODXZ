@@ -32,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.3"
+APP_VERSION = "1.51.4"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -731,7 +731,8 @@ def make_handler(ctx: AppContext):
                     return self._json(s)
                 if path == "/api/downloads":
                     return self._json({"downloads": ctx.downloads.list(),
-                                       "dir": str(ctx.downloads.download_dir())})
+                                       "dir": str(ctx.downloads.download_dir()),
+                                       "rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024})
                 if path == "/api/mods":
                     page = int(self._g(qs, "page", "1") or 1)
                     perpage = int(self._g(qs, "perpage", "50") or 50)
@@ -816,6 +817,10 @@ def make_handler(ctx: AppContext):
                     return self._json({"ok": True, "id": did, "existing": existed}, 202)
                 if path == "/api/downloads/cancel":
                     return self._json({"ok": ctx.downloads.cancel(str(body.get("id") or ""))})
+                if path == "/api/downloads/pause":
+                    return self._json({"ok": ctx.downloads.pause(str(body.get("id") or ""))})
+                if path == "/api/downloads/resume":
+                    return self._json({"ok": ctx.downloads.resume(str(body.get("id") or ""))})
                 if path == "/api/pick_folder":
                     """原生文件夹选择：借用系统 Python 3.14（自带 tkinter）弹对话框。"""
                     import subprocess
@@ -967,11 +972,23 @@ def make_handler(ctx: AppContext):
                         if v and not Path(v).is_absolute():
                             return self._json({"error": "下载目录必须是绝对路径"}, 400)
                         ctx.store.set_meta("download_dir", v)
+                    rl = body.get("dl_rate_limit")
+                    if rl is not None:
+                        try:
+                            rl_kb = max(0, min(1024 * 100, int(float(rl))))   # 单位 KB/s，0=不限
+                        except (TypeError, ValueError):
+                            rl_kb = 0
+                        ctx.store.set_meta("dl_rate_limit", str(rl_kb * 1024))
+                        try:
+                            ctx.downloads.set_rate_limit(rl_kb * 1024)
+                        except Exception:  # noqa: BLE001
+                            pass
                     return self._json({
                         "ok": True,
                         "min_interval": ctx.client.min_interval,
                         "blur_sensitive": (ctx.store.get_meta("blur_sensitive") or "0") == "1",
                         "download_dir": str(ctx.downloads.download_dir()),
+                        "dl_rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024,
                     })
                 if path.startswith("/api/nexus/"):
                     return self._nexus_post(path, body)

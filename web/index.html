@@ -588,6 +588,13 @@
       </div>
     </div>
 
+    <div style="margin-top:10px" class="dim">下载限速（KB/s，0 或留空 = 不限速；多任务共享此上限）
+      <div class="keybox" style="margin-top:6px">
+        <input id="setDlRate" type="number" min="0" step="100" placeholder="0" style="flex:1">
+        <button id="setDlRateSave" class="btn">保存</button>
+      </div>
+    </div>
+
     <div class="sec-title">线路测速</div>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <button class="btn xs accent" id="btnSpeed">开始测速</button>
@@ -625,6 +632,34 @@ const S = {
   selected: new Set(), expanded: new Set(), detailCache: new Map(),
   stats: null, running: false, timer: null,
 };
+
+/* 记住筛选条件（刷新/重开窗口后原样恢复） */
+const FILTER_KEY = "mcmx.filters.v1";
+function saveFilters() {
+  try {
+    localStorage.setItem(FILTER_KEY, JSON.stringify({
+      q: S.q, char: S.char, sort: S.sort, rated: S.rated,
+      fetched: S.fetched, perpage: S.perpage,
+    }));
+  } catch (e) { /* 隐私模式等忽略 */ }
+}
+function loadFilters() {
+  try {
+    const o = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}") || {};
+    if (typeof o.q === "string") S.q = o.q;
+    if (typeof o.char === "string") S.char = o.char;
+    if (typeof o.sort === "string" && o.sort) S.sort = o.sort;
+    if (typeof o.rated === "string") S.rated = o.rated;
+    if (typeof o.fetched === "string") S.fetched = o.fetched;
+    if (Number(o.perpage) > 0) S.perpage = Number(o.perpage);
+  } catch (e) { /* 忽略损坏值 */ }
+}
+function applyFiltersToUI() {
+  const set = (sel, v) => { const el = $(sel); if (el) el.value = v; };
+  set("#inpQ", S.q); set("#selSort", S.sort); set("#selRated", S.rated);
+  set("#selFetched", S.fetched); set("#selPerpage", String(S.perpage));
+  // 角色下拉在 loadStats 之后才有选项，那里再设
+}
 
 let SRC = "gb";    // 当前数据源：gb | nexus
 let BLUR = false;  // 是否模糊敏感预览图（默认关：全部显示清晰预览）
@@ -916,7 +951,8 @@ async function loadStats() {
   const sel = $("#selChar"), cur = sel.value;
   sel.innerHTML = `<option value="all">全部角色（${st.categories.length}）</option>` +
     buildCharOptions(st.categories);
-  sel.value = cur || "all";
+  sel.value = (cur && cur !== "all") ? cur : (S.char || "all");
+  if (!sel.value) sel.value = "all";
   if (sel.value !== (cur || "all")) sel.value = "all";   // 原选项已消失时回到「全部」
 
   if (st.min_interval) {
@@ -1304,13 +1340,13 @@ $("#btnExportSel").onclick = () => doExport("ids", "csv");
 let qTimer = null;
 $("#inpQ").addEventListener("input", () => {
   clearTimeout(qTimer);
-  qTimer = setTimeout(() => { S.q = $("#inpQ").value.trim(); S.page = 1; loadMods(); }, 400);
+  qTimer = setTimeout(() => { S.q = $("#inpQ").value.trim(); S.page = 1; saveFilters(); loadMods(); }, 400);
 });
-$("#selChar").onchange = () => { S.char = $("#selChar").value; S.page = 1; loadMods(); };
-$("#selSort").onchange = () => { S.sort = $("#selSort").value; S.page = 1; loadMods(); };
-$("#selRated").onchange = () => { S.rated = $("#selRated").value; S.page = 1; loadMods(); };
-$("#selFetched").onchange = () => { S.fetched = $("#selFetched").value; S.page = 1; loadMods(); };
-$("#selPerpage").onchange = () => { S.perpage = parseInt($("#selPerpage").value, 10); S.page = 1; loadMods(); };
+$("#selChar").onchange = () => { S.char = $("#selChar").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selSort").onchange = () => { S.sort = $("#selSort").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selRated").onchange = () => { S.rated = $("#selRated").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selFetched").onchange = () => { S.fetched = $("#selFetched").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selPerpage").onchange = () => { S.perpage = parseInt($("#selPerpage").value, 10); S.page = 1; saveFilters(); loadMods(); };
 
 /* 分页 */
 function goPage(p) {
@@ -1374,6 +1410,18 @@ document.addEventListener("click", async (e) => {
   if (cx) {
     post("/api/downloads/cancel", { id: cx.getAttribute("data-dlcancel") })
       .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
+  const ps = e.target.closest("[data-dlpause]");
+  if (ps) {
+    post("/api/downloads/pause", { id: ps.getAttribute("data-dlpause") })
+      .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
+  const rs = e.target.closest("[data-dlresume]");
+  if (rs) {
+    post("/api/downloads/resume", { id: rs.getAttribute("data-dlresume") })
+      .then(() => renderDownloads()).catch((err) => toast("继续失败：" + err.message, "err"));
     return;
   }
   const dl = e.target.closest("[data-dldel]");
@@ -1833,12 +1881,22 @@ function openSettings() {
   api("/api/downloads").then(d => {
     const i = $("#setDlDir");
     if (i && !i.value && Date.now() - (window._dlDirTouchTs || 0) > 60000) i.value = d.dir || "";
+    const r = $("#setDlRate");
+    if (r && d.rate_limit_kb != null && !r.value) r.value = d.rate_limit_kb || 0;
   }).catch(() => {});
 }
 $("#setDlDirSave").onclick = async () => {
   try {
     await post("/api/settings", { download_dir: $("#setDlDir").value.trim() });
     toast("下载目录已保存", "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#setDlRateSave").onclick = async () => {
+  try {
+    const kb = Math.max(0, parseInt($("#setDlRate").value || "0", 10) || 0);
+    const r = await post("/api/settings", { dl_rate_limit: kb });
+    toast(kb ? `已限速 ${kb} KB/s` : "已取消限速", "ok");
+    if (r && r.dl_rate_limit_kb != null) $("#setDlRate").value = r.dl_rate_limit_kb;
   } catch (e) { toast(e.message, "err"); }
 };
 $("#chkAutoSync").onchange = async () => {
@@ -2049,20 +2107,33 @@ async function renderDownloads() {
       return;
     }
     const active = list.filter(x => x.state === "downloading" || x.state === "queued").length;
-    box.innerHTML = list.map(x => {
+    const totalRate = list.reduce((s, x) => s + (x.state === "downloading" ? (x.rate_bps || 0) : 0), 0);
+    const head = `<div class="dim" style="font-size:11px;margin-bottom:6px">共 ${list.length} 个任务 · 活跃 ${active}${totalRate ? ` · 总速度 ${(totalRate / 1024).toFixed(0)} KB/s` : ""}</div>`;
+    box.innerHTML = head + list.map(x => {
       const pct = x.size ? Math.min(100, Math.round(x.done / x.size * 100)) : (x.state === "done" ? 100 : 0);
-      const stateTxt = ({ queued: "排队中", downloading: "下载中", done: "完成", failed: "失败", cancelled: "已取消" })[x.state] || x.state;
+      const stateTxt = ({ queued: "排队中", downloading: "下载中", paused: "已暂停", interrupted: "已中断（可继续）", done: "完成", failed: "失败", cancelled: "已取消" })[x.state] || x.state;
       const spd = x.rate_bps ? ` · ${(x.rate_bps / 1024).toFixed(0)} KB/s` : "";
       const eta = x.eta_s != null && x.state === "downloading" && x.rate_bps ? ` · 剩余 ${fmtDur(x.eta_s)}` : "";
+      const sz = x.size ? ` · ${fmtBytes(x.done)}/${fmtBytes(x.size)}` : (x.done ? ` · ${fmtBytes(x.done)}` : "");
+      let btns = "";
+      if (x.state === "downloading" || x.state === "queued") {
+        btns = `<button class="btn xs ghost" data-dlpause="${x.id}">暂停</button>
+                <button class="btn xs ghost" data-dlcancel="${x.id}">取消</button>`;
+      } else if (x.state === "paused" || x.state === "interrupted" || x.state === "failed") {
+        btns = `<button class="btn xs accent" data-dlresume="${x.id}">继续</button>
+                <button class="btn xs ghost" data-dldel="${x.id}">删除</button>`;
+      } else {
+        btns = `<button class="btn xs ghost" data-dldel="${x.id}">删除记录</button>`;
+      }
       return `<div class="dlitem">
         <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
           <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name || x.path)}</span>
           <span class="dim">${stateTxt}${x.state === "downloading" ? ` ${pct}%` : ""}</span>
         </div>
         <div class="dlbar"><i style="width:${pct}%"></i></div>
-        <div class="dim" style="font-size:11px">${x.phase ? esc(x.phase) + " · " : ""}${spd}${eta}</div>
-        <div class="dim" style="font-size:11px">${esc(x.path)}${x.state === "failed" ? " · " + esc(x.error || "") : ""}</div>
-        ${x.state === "downloading" || x.state === "queued" ? `<div style="margin-top:4px"><button class="btn xs ghost" data-dlcancel="${x.id}">取消</button></div>` : `<div style="margin-top:4px"><button class="btn xs ghost" data-dldel="${x.id}">删除记录</button></div>`}
+        <div class="dim" style="font-size:11px">${x.phase ? esc(x.phase) + " · " : ""}${sz.replace(/^ · /, "")}${spd}${eta}</div>
+        <div class="dim" style="font-size:11px">${esc(x.path)}${x.state === "failed" && x.error ? " · " + esc(x.error) : ""}</div>
+        <div style="margin-top:4px;display:flex;gap:6px">${btns}</div>
       </div>`;
     }).join("");
     if (active) { stopDlPoll(); dlPollTimer = setTimeout(renderDownloads, 1000); } else stopDlPoll();
@@ -2172,7 +2243,10 @@ setInterval(() => {
 /* 启动 */
 (async () => {
   try {
+    loadFilters();          // 恢复上次的筛选条件
+    applyFiltersToUI();
     await refreshAll();
+    if (S.char && S.char !== "all" && $("#selChar")) $("#selChar").value = S.char;
     startPolling();   // 常驻监视：后台触发的任务也能实时更新界面
     checkUpdate(true);   // 启动静默检查新版本（配置了清单地址才生效）
     /* 更新安装包下载完成 → 横幅变"立即安装"（全自动更新闭环的最后一步） */

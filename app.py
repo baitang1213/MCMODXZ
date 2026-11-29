@@ -329,7 +329,11 @@ def main() -> int:
     tasks = TaskManager(store, client, nexus_factory)
 
     port = find_port(args.port)
-    thumbs = ThumbCache(data_dir / "thumbs")
+    try:
+        _cap_mb = int(float(store.get_meta("thumb_cache_mb") or 400))
+    except (TypeError, ValueError):
+        _cap_mb = 400
+    thumbs = ThumbCache(data_dir / "thumbs", cap_bytes=max(0, _cap_mb) * 1024 * 1024)
     try:
         httpd = create_server(store, client, tasks, args.host, port,
                               RESOURCE_DIR / "web", BASE / "exports", nexus_factory,

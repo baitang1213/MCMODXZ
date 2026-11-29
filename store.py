@@ -302,6 +302,7 @@ NEXUS_COLS = ("id, name, author, uploader, version, summary, picture, thumb, dow
 class Store:
     def __init__(self, path: str | Path):
         self.path = str(path)
+        self._fts = False
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         conn = self._conn()
@@ -321,7 +322,45 @@ class Store:
         lp_cols = {r[1] for r in conn.execute("PRAGMA table_info(link_published)")}
         if lp_cols and "file_name" not in lp_cols:
             conn.execute("ALTER TABLE link_published ADD COLUMN file_name TEXT NOT NULL DEFAULT ''")
+        dl_cols = {r[1] for r in conn.execute("PRAGMA table_info(downloads)")}
+        if dl_cols and "tmp_dir" not in dl_cols:
+            # 断点续传需要知道分片落在哪个临时目录，重启后据此接着下
+            conn.execute("ALTER TABLE downloads ADD COLUMN tmp_dir TEXT NOT NULL DEFAULT ''")
         conn.executescript(MIGRATIONS)
+        self._init_fts(conn)
+
+    def _init_fts(self, conn: sqlite3.Connection) -> None:
+        """建立 FTS5 全文索引（trigram 分词，支持中英文子串）。失败则永久退回 LIKE。"""
+        try:
+            conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS mods_fts USING fts5("
+                "name, author, sub_cat, content='mods', content_rowid='id', "
+                "tokenize='trigram')")
+            conn.executescript(
+                """CREATE TRIGGER IF NOT EXISTS mods_fts_ai AFTER INSERT ON mods BEGIN
+                     INSERT INTO mods_fts(rowid,name,author,sub_cat)
+                     VALUES (new.id,new.name,new.author,new.sub_cat);
+                   END;
+                   CREATE TRIGGER IF NOT EXISTS mods_fts_ad AFTER DELETE ON mods BEGIN
+                     INSERT INTO mods_fts(mods_fts,rowid,name,author,sub_cat)
+                     VALUES ('delete',old.id,old.name,old.author,old.sub_cat);
+                   END;
+                   CREATE TRIGGER IF NOT EXISTS mods_fts_au AFTER UPDATE ON mods BEGIN
+                     INSERT INTO mods_fts(mods_fts,rowid,name,author,sub_cat)
+                     VALUES ('delete',old.id,old.name,old.author,old.sub_cat);
+                     INSERT INTO mods_fts(rowid,name,author,sub_cat)
+                     VALUES (new.id,new.name,new.author,new.sub_cat);
+                   END;""")
+            # 首次或库里有数据但索引为空时重建一次
+            cnt_fts = conn.execute("SELECT count(*) FROM mods_fts").fetchone()[0]
+            flag = conn.execute("SELECT v FROM meta WHERE k='fts_built'").fetchone()
+            if not flag or cnt_fts == 0:
+                conn.execute("INSERT INTO mods_fts(mods_fts) VALUES('rebuild')")
+                conn.execute("INSERT INTO meta(k,v) VALUES('fts_built','1') "
+                             "ON CONFLICT(k) DO UPDATE SET v=excluded.v")
+            self._fts = True
+        except sqlite3.Error:
+            self._fts = False
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -488,10 +527,16 @@ class Store:
                 clauses.append("0")
         q = (f.get("q") or "").strip()
         if q:
-            like = f"%{q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
-            clauses.append("(name LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' "
-                           "OR sub_cat LIKE ? ESCAPE '\\')")
-            args += [like, like, like]
+            # 优先用 FTS5（trigram 分词，支持中英文子串，≥3 字符）；否则退回 LIKE
+            if getattr(self, "_fts", False) and len(q) >= 3:
+                phrase = '"' + q.replace('"', '""') + '"'
+                clauses.append("id IN (SELECT rowid FROM mods_fts WHERE mods_fts MATCH ?)")
+                args.append(phrase)
+            else:
+                like = f"%{q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
+                clauses.append("(name LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' "
+                               "OR sub_cat LIKE ? ESCAPE '\\')")
+                args += [like, like, like]
         char = (f.get("char") or "").strip()
         if char and char != "all":
             clauses.append("sub_cat = ?")
@@ -536,10 +581,11 @@ class Store:
         conn = self._conn()
         conn.execute(
             """INSERT INTO downloads (id, url, name, size, done, state, phase, path,
-                                      mod_id, started_at, finished_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                                      mod_id, started_at, finished_at, tmp_dir)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(id) DO UPDATE SET
                  done=excluded.done, state=excluded.state, phase=excluded.phase,
+                 tmp_dir=excluded.tmp_dir,
                  finished_at=COALESCE(excluded.finished_at, downloads.finished_at)""",
             (str(rec.get("id")), rec.get("url") or "", rec.get("name") or "",
              int(rec.get("size") or 0), int(rec.get("done") or 0),
@@ -547,7 +593,8 @@ class Store:
              rec.get("path") or "",
              int(rec["mod_id"]) if rec.get("mod_id") else None,
              int(rec.get("started_at") or 0),
-             int(rec.get("finished_at")) if rec.get("finished_at") else None))
+             int(rec.get("finished_at")) if rec.get("finished_at") else None,
+             str(rec.get("tmp_dir") or "")))
         conn.commit()
 
     def dl_delete(self, ids) -> None:
