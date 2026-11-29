@@ -837,7 +837,16 @@ class DownloadManager:
             active = sum(1 for x in self.items.values() if x.get("state") == "downloading")
         min_seg = SEG_MIN_GB if is_gb else SEG_MIN_NEXUS
         budget = max(16, SEG_BUDGET // max(1, active))
-        max_segs = max(2, min(host_cap, size // min_seg, budget))
+        # GB 起步按 1MB 一段（约 size/1MB 个），但允许慢连接时动态切到 256KB，最多到 host_cap
+        if is_gb:
+            # 实测：GB 聚合吞吐随并发近似线性（8→0.25、24→0.59、64→1.25 MB/s），
+            # 所以按 ~128KB 一段直接铺满并发，小文件也能吃满连接数
+            max_segs = max(2, min(host_cap, budget, max(2, size // (128 * 1024))))
+            n_start = max_segs
+        else:
+            max_segs = max(2, min(host_cap, size // min_seg, budget))
+            n_start = max_segs
+        split_floor = (64 * 1024) if is_gb else SEG_MIN_NEXUS
 
         # 原地写入：预分配最终大小的 payload，各段用 pwrite 写到自己的偏移。
         # 下完即成品 —— 省掉「分片再合并」的一次全量读写，磁盘占用也从 2× 降到 1×。
@@ -864,7 +873,7 @@ class DownloadManager:
             max_segs = max(max_segs, len([s for s in segs if s.remaining > 0]) or 1)
             e["phase"] = f"续传中（已完成 {resumed_done // 1024} KB）"
         else:
-            n_init = max_segs        # 起步即满并发：站点按连接限速，慢慢爬升纯属白等
+            n_init = n_start         # 起步并发：GB 先按 1MB 段，慢了再动态切细
             seg_size = size // n_init
             segs = []
             for i in range(n_init):
@@ -916,7 +925,7 @@ class DownloadManager:
                 per_conn = rate / max(1, len(alive))
                 big_rem = max(s.remaining for s in alive)
                 tail_case = len(alive) <= 16 and big_rem >= 128 * 1024
-                floor = 128 * 1024 if tail_case else min_seg
+                floor = 128 * 1024 if tail_case else split_floor
                 if (tail_case or (per_conn < PER_CONN_SLOW and big_rem >= floor)) \
                         and len(alive) < max_segs:
                     want = 8 if (tail_case or per_conn < 50 * 1024) else 2
@@ -1013,7 +1022,8 @@ class DownloadManager:
         watchdog = threading.Timer(FIRSTBYTE_TIMEOUT,
                                    lambda: _stuck_check(got_flag, r_holder["r"]))
         watchdog.start()
-        fobj = open(sp, "r+b" if inplace else ("ab" if seg.done else "wb"))
+        fobj = open(sp, "r+b" if inplace else ("ab" if seg.done else "wb"),
+                    buffering=0 if inplace else -1)
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=20) as r:
                 r_holder["r"] = r

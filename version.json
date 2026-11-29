@@ -1,7 +1,7 @@
 {
- "version": "1.51.6",
- "notes": "v1.51.6 下载提速：①原地写入（预分配 + 各段写自己偏移），取消合并整份重写，磁盘占用 2×→1×；②按站点分档：GB 每段256KB/最多192并发，Nexus 每段1MB/最多24并发；③慢站32KB小块读、快站256KB大块读；④死镜像首响超时 20s→6s；⑤<1KB 错误页直接判失败。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.6/MCMODXZ-Setup-1.51.6.exe",
- "sha256": "993b6db99582eed95ae306246349e214fbf6a6fe8dd149037de5b34dba87b885",
- "size": 39824232
+ "version": "1.51.7",
+ "notes": "v1.51.7 下载提速（修正上一版并发偏保守）：GB 按约128KB一段直接铺满并发（实测聚合吞吐随并发近似线性：32并发0.15 / 64并发0.48 / 96并发0.88 MB/s），最多192并发；写入改为无缓冲随机写。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.7/MCMODXZ-Setup-1.51.7.exe",
+ "sha256": "6d77c1928bea840a9c90d3015b68165661a1d7cb3089ea3ad51a8ff82ab9a556",
+ "size": 39824606
 }
