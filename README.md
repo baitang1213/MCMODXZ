@@ -12,6 +12,19 @@ Windows 桌面应用，**纯 Python 标准库**实现（`http.server` + `sqlite3
 
 ---
 
+## 下载
+
+| 渠道 | 地址 |
+|---|---|
+| **Windows 安装包**（推荐） | [Releases · 最新版](https://github.com/baitang1213/MCMODXZ/releases/latest) |
+| 国内镜像 | [Gitee Releases](https://gitee.com/white-sugar21/white-sugar-21/releases) |
+
+双击安装包即可，**不需要装 Python 或任何运行环境**。默认装到 `E:\MCXZQ`，安装界面可改路径。
+
+> 应用内自动更新同时从 Gitee 与 GitHub 两个源检查，任一可达就会提示新版本。
+
+---
+
 ## 功能
 
 - **双站聚合**：GameBanana（Game ID 20357）与 Nexus Mods（`wutheringwaves`，gameId 6466）两个来源，同一界面切换。
@@ -71,7 +84,11 @@ STALL_ABORT = 45                # 全段连续无进展判定失败
 TMP_DIRNAME = ".mcmx_tmp"       # 临时目录（隐藏属性），每任务一个子目录
 ```
 
+三个踩过的坑，代码里都已经处理：
 
+1. **EOF 不能当完成**。GB 的 filecache 每连接只给 100~400 KB 就断流，读到的 EOF 是"被掐断"而不是"下完了"。现在按 `Content-Length` / `Content-Range` 校验，不足就重连续传。
+2. **合并必须按字节偏移排序**。按段号 `idx` 排序合并会在大文件上产生静默损坏 —— 而且魔数只验开头根本查不出来。现在按 `start` 排序，并校验各段首尾相接、总长等于声明长度。
+3. **看门狗不能太短**。12 秒无数据就杀会在慢连接上误杀，最后定在 40 秒 + 32 KB 块读。
 
 ## 运行（源码方式）
 
