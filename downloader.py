@@ -524,8 +524,9 @@ class DownloadManager:
         threading.Thread(target=self._run, args=(did,), daemon=True).start()
         return True
 
-    def delete(self, did: str) -> bool:
-        """移除任务记录；进行中的任务会先取消并清理临时文件（已完成文件保留）。"""
+    def delete(self, did: str, remove_file: bool = False) -> bool:
+        """移除任务记录；进行中的任务会先取消并清理临时文件。
+        remove_file=True 时连已下载的成品文件一起删掉。"""
         with self.lock:
             e = self.items.get(did)
             if not e:
@@ -547,6 +548,13 @@ class DownloadManager:
             threading.Thread(target=_safe_close, args=(r,), daemon=True).start()
         if need_clean:
             self._cleanup_temp_async(e)
+        if remove_file:
+            try:
+                pth = Path(e.get("path") or "")
+                if pth.is_file():
+                    pth.unlink()
+            except OSError:
+                pass
         return True
 
     def clear_finished(self) -> int:
@@ -763,8 +771,20 @@ class DownloadManager:
                                     pass
                                 new_name = safe_name(urllib.parse.unquote(raw_name))
                             else:
-                                base = urlsplit(e["url"]).path.rstrip("/").rsplit("/", 1)[-1]
+                                # 用「最终跳转后的地址」取文件名：/dl/1908676 本身没有文件名
+                                final_url = hr.geturl() or e["url"]
+                                base = urlsplit(final_url).path.rstrip("/").rsplit("/", 1)[-1]
                                 new_name = safe_name(urllib.parse.unquote(base)) or e["name"]
+                            # 仍无扩展名（如 1908676）→ 按 Content-Type 补一个
+                            if new_name and "." not in new_name:
+                                ct = (hr.headers.get("Content-Type") or "").lower()
+                                ext = {"application/zip": ".zip",
+                                       "application/x-zip-compressed": ".zip",
+                                       "application/x-7z-compressed": ".7z",
+                                       "application/x-rar-compressed": ".rar",
+                                       "application/vnd.rar": ".rar"}.get(ct, "")
+                                if ext:
+                                    new_name += ext
                             if new_name and new_name != e["name"]:
                                 old_path = Path(e["path"])
                                 e["name"] = new_name

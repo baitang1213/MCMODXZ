@@ -1,7 +1,7 @@
 {
- "version": "1.51.9",
- "notes": "v1.51.9 无代理用户友好：①没配代理时自动模式直接走直连、零探测；②新增「代理地址」设置（留空=系统代理）；③选了代理但系统无代理时自动回落直连；④直连按 128KB/段、最多 192 并发。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.9/MCMODXZ-Setup-1.51.9.exe",
- "sha256": "09ee12b4b3f995d2fd055136e37758fc61ffdd4b182013cfc1f6ac7e8023ea00",
- "size": 39826333
+ "version": "1.51.10",
+ "notes": "v1.51.10 文件名修复：/dl/123456 这类链接不再存成没有扩展名的数字，改用最终跳转地址的真实文件名，必要时按类型补 .zip/.7z/.rar；下载列表新增「删文件」按钮（连记录带文件一起删）。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.10/MCMODXZ-Setup-1.51.10.exe",
+ "sha256": "142152e42db6e80267fc742e4dbe58d25dc5e16a8ad85dea584717182bfbbd3e",
+ "size": 39824439
 }

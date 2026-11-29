@@ -1436,6 +1436,13 @@ document.addEventListener("click", async (e) => {
       .then(() => renderDownloads()).catch((err) => toast("继续失败：" + err.message, "err"));
     return;
   }
+  const dlf = e.target.closest("[data-dldelfile]");
+  if (dlf) {
+    if (!confirm("删除记录并同时删除已下载的文件？")) return;
+    post("/api/downloads/delete", { id: dlf.getAttribute("data-dldelfile"), remove_file: true })
+      .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
   const dl = e.target.closest("[data-dldel]");
   if (dl) {
     post("/api/downloads/delete", { id: dl.getAttribute("data-dldel") })
@@ -2151,7 +2158,8 @@ async function renderDownloads() {
         btns = `<button class="btn xs accent" data-dlresume="${x.id}">继续</button>
                 <button class="btn xs ghost" data-dldel="${x.id}">删除</button>`;
       } else {
-        btns = `<button class="btn xs ghost" data-dldel="${x.id}">删除记录</button>`;
+        btns = `<button class="btn xs ghost" data-dldel="${x.id}">删除记录</button>
+                <button class="btn xs ghost" data-dldelfile="${x.id}">删文件</button>`;
       }
       return `<div class="dlitem">
         <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
