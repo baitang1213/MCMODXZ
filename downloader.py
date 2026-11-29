@@ -29,7 +29,7 @@ MULTI_MIN = 3 * 1024 * 1024
 SEG_MAX = 320                  # 兼容旧引用；实际按站点取值见下
 SEG_MAX_GB = 192               # GameBanana filecache：每连接 15~25KB/s，靠堆并发（192→3.8MB/s，231017 实测）
 SEG_MAX_NEXUS = 24             # Nexus CDN：不限单连接，少而稳更快，段太多反而被 429/RST
-SEG_MIN_GB = 256 * 1024        # GB：段切细才能把小文件也铺满并发（合成压测 64MB：1MB段≈4.7MB/s，256KB段≈7.3MB/s）
+SEG_MIN_GB = 1 * 1024 * 1024   # GB：每段 1MB（站点限流时更细的段收益不稳定，且更易触发风控）
 SEG_MIN_NEXUS = 1 * 1024 * 1024  # Nexus：小块反而增加请求开销
 SEG_BUDGET = 256               # 全局并发预算：多任务同时下载时按任务数均分，避免叠加过量连接
 CHUNK_SLOW = 32768             # 慢速站点小块读：断流/看门狗更灵敏
@@ -239,6 +239,7 @@ class DownloadManager:
                  "tmp_dir": str(d / TMP_DIRNAME / did), "tmp_note": "",
                  "started_at": int(time.time()),
                  "needs_probe": not size,
+                 "_want_size": int(size or 0),
                  "mod_id": int(mod_id) if mod_id else None}
         with self.lock:
             self.items[did] = entry
@@ -800,10 +801,13 @@ class DownloadManager:
                 ct = (r.headers.get("Content-Type") or "").lower()
                 if "text/html" in ct:
                     raise ValueError("返回的是网页而非文件")
+                want = int(e.get("_want_size") or 0)
                 cl = r.headers.get("Content-Length")
                 size = e["size"] = int(cl) if cl and cl.isdigit() else (e["size"] or 0)
                 if size and size < 1024:
                     raise ValueError(f"返回内容过小（{size} 字节），可能是错误页")
+                if want and size and abs(size - want) > max(65536, want * 0.02):
+                    raise ValueError(f"文件大小不符：期望 {want} 字节，实际 {size} 字节（可能被截断）")
                 if size >= MULTI_MIN and (r.headers.get("Accept-Ranges", "").lower() == "bytes"):
                     self._multi_segment(opener, e, part, url, size)
                 else:
