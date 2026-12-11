@@ -1,7 +1,7 @@
 {
- "version": "1.51.11",
- "notes": "v1.51.11 同步说明与体验修复：同步结束明确提示「已是最新/有N页失败」；本地落后不再提前结束；修正伪造的待更新记录；筛选区新增「清除筛选」。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.11/MCMODXZ-Setup-1.51.11.exe",
- "sha256": "32941eec6cd938f47850fdc138e8878b017c162180c143bed786c24218c4b696",
- "size": 39826050
+ "version": "1.51.12",
+ "notes": "v1.51.12 界面调整：隐藏「应用更新」入口与更新提示横幅（后端检查逻辑保留，不影响手动升级）。需要恢复时把 web/index.html 里的 SHOW_UPDATE_UI 改成 true。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.12/MCMODXZ-Setup-1.51.12.exe",
+ "sha256": "9869a1680914ca083ecf6e143360c39a2a56e8b38ba3dd78c77080da6da0cabd",
+ "size": 39825707
 }

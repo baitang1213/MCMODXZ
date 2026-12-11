@@ -573,7 +573,8 @@
       <div class="dim" style="font-size:11px;margin-top:4px">自动按文件夹名匹配 GameBanana 目录并下载预览图存为 preview.jpg（每次最多处理 60 个，可重复点击）</div>
     </div>
 
-    <div style="margin-top:14px" class="dim">应用更新（Gitee 版本清单地址，留空 = 不检查更新）
+    <!-- 应用更新入口：SHOW_UPDATE_UI=false 时不显示；要恢复，把下面这段的 display:none 去掉即可 -->
+    <div id="updSettingBlock" style="margin-top:14px;display:none" class="dim">应用更新（Gitee 版本清单地址，留空 = 不检查更新）
       <div class="keybox" style="margin-top:6px">
         <input id="setUpdateUrl" placeholder="https://gitee.com/用户名/仓库名/raw/master/version.json" style="flex:1">
         <button id="setUpdateSave" class="btn">保存</button>
@@ -647,6 +648,7 @@ const S = {
 };
 
 /* 记住筛选条件（刷新/重开窗口后原样恢复） */
+const SHOW_UPDATE_UI = false;   // 前端是否显示「应用更新」相关界面（后端检查逻辑保留，不影响手动升级）
 const FILTER_KEY = "mcmx.filters.v1";
 function saveFilters() {
   try {
@@ -2297,10 +2299,11 @@ setInterval(() => {
     await refreshAll();
     if (S.char && S.char !== "all" && $("#selChar")) $("#selChar").value = S.char;
     startPolling();   // 常驻监视：后台触发的任务也能实时更新界面
-    checkUpdate(true);   // 启动静默检查新版本（配置了清单地址才生效）
+    if (SHOW_UPDATE_UI) checkUpdate(true);   // 启动静默检查新版本（界面隐藏时不做）
     /* 更新安装包下载完成 → 横幅变"立即安装"（全自动更新闭环的最后一步） */
     let _updCountdown = null;
     function updReadyUI(pth) {
+      if (!SHOW_UPDATE_UI) return;
       const tx = $("#updText"), bn = $("#updBtn");
       if (!tx || !bn) return;
       let left = 10;
