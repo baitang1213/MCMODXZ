@@ -385,6 +385,31 @@ def main() -> int:
                     print(f"[i] 每日自动同步跳过：{e}")
             threading.Timer(2.5, _auto_sync).start()   # 等界面就绪后再启动
 
+    # ---- 后端常驻自动更新（前端隐藏也能升级）----
+    _upd_log_path = data_dir / "auto_update.log"
+
+    def _upd_log(msg: str) -> None:
+        line = time.strftime("%Y-%m-%d %H:%M:%S") + "  " + str(msg)
+        print("[u] " + str(msg))
+        try:
+            with open(_upd_log_path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+    try:
+        def _upd_busy() -> bool:
+            try:
+                if tasks.status().get("state") == "running":
+                    return True
+                return any(x.get("state") in ("downloading", "queued") for x in store.dl_load())
+            except Exception:  # noqa: BLE001
+                return False
+
+        server.start_auto_update(store, BASE / "downloads", _upd_log, busy=_upd_busy)
+    except Exception as e:  # noqa: BLE001
+        _upd_log(f"自动更新启动失败：{e}")
+
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
