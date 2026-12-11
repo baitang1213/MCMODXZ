@@ -324,6 +324,7 @@
       <span id="selInfo" class="dim">未选择</span>
       <button id="btnSelPage" class="btn xs ghost">全选本页</button>
       <button id="btnSelClear" class="btn xs ghost">清空选择</button>
+      <button id="btnClearFilter" class="btn xs ghost" title="把搜索、角色、排序、分级、每页全部恢复默认">清除筛选</button>
       <span class="spacer"></span>
       <button id="btnFetchSel" class="btn xs accent" disabled>抓取所选链接</button>
       <button id="btnCopySel" class="btn xs ghost" disabled>复制所选链接</button>
@@ -1367,6 +1368,18 @@ function goPage(p) {
   loadMods();
 }
 $("#pgFirst").onclick = () => goPage(1);
+$("#btnClearFilter").onclick = () => {
+  S.q = ""; S.char = "all"; S.sort = "updated_desc"; S.rated = "all"; S.fetched = "all"; S.perpage = 50; S.page = 1;
+  try { localStorage.removeItem(FILTER_KEY); } catch (e) {}
+  if ($("#inpQ")) $("#inpQ").value = "";
+  if ($("#selChar")) $("#selChar").value = "all";
+  if ($("#selSort")) $("#selSort").value = "updated_desc";
+  if ($("#selRated")) $("#selRated").value = "all";
+  if ($("#selFetched")) $("#selFetched").value = "all";
+  if ($("#selPerpage")) $("#selPerpage").value = "50";
+  loadMods();
+  toast("已清除筛选条件", "ok");
+};
 $("#pgPrev").onclick = () => goPage(S.page - 1);
 $("#pgNext").onclick = () => goPage(S.page + 1);
 $("#pgLast").onclick = () => goPage(Math.ceil(S.total / S.perpage));

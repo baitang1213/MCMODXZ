@@ -32,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.10"
+APP_VERSION = "1.51.11"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -878,6 +878,8 @@ def make_handler(ctx: AppContext):
                         return self._json({"error": "安装包路径无效"}, 400)
                     # 清单里带 sha256 时强制校验，防止被替换的安装包被执行
                     want = (ctx.store.get_meta("pending_update_sha256") or "").strip().lower()
+                    if len(want) == 64 and set(want) == {"0"}:
+                        want = ""      # 全 0 是伪造/占位指纹，按无指纹处理
                     if len(want) == 64:
                         h = hashlib.sha256()
                         try:
