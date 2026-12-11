@@ -1,7 +1,7 @@
 {
- "version": "1.51.14",
- "notes": "v1.51.14 界面隐藏「应用更新」整块（清单地址/立即检查/版本提示）；检查版本的功能与接口保留，后台仍静默检查，不显示任何入口或横幅。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.14/MCMODXZ-Setup-1.51.14.exe",
- "sha256": "30ebb61eaf3dbcb5a46b555d9d239a50d5f35b883097d1b151eb6974ea4d6e27",
- "size": 39824831
+ "version": "1.51.15",
+ "notes": "v1.51.15 恢复更新提示横幅：设置里的「应用更新」块继续隐藏，但发现新版本时顶部仍显示「发现新版本 → 下载更新/忽略」。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.15/MCMODXZ-Setup-1.51.15.exe",
+ "sha256": "3aa8deaccaf46ae1c2bebfcf9c5ed80c317d5a5428099428a5470ca7dc3c10d5",
+ "size": 39826553
 }
