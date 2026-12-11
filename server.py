@@ -32,7 +32,7 @@ from tasks import TaskBusy, TaskManager
 
 FIXPREV_STATE = {"running": False, "fixed": 0, "remaining": 0, "unmatched": [], "folder": ""}
 
-APP_VERSION = "1.51.13"
+APP_VERSION = "1.51.14"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -57,131 +57,6 @@ def _manifest_urls(override: str = "") -> list:
 def _vkey(v: str) -> list:
     nums = [int(x) for x in re.findall(r"\d+", str(v)[:16])]
     return (nums + [0, 0, 0])[:3]
-
-
-def _fetch_manifest_any(store) -> dict | None:
-    """按候选顺序拉取更新清单，返回版本号最高的有效项。"""
-    import urllib.request as _u
-    urls = _manifest_urls(store.get_meta("update_url") or "")
-    best = None
-    for u in urls:
-        for opener in (_u.build_opener(_u.ProxyHandler({})), _u.build_opener()):
-            try:
-                req = _u.Request(u, headers={"User-Agent": "MCMODXZ", "Cache-Control": "no-cache"})
-                with opener.open(req, timeout=20) as r:
-                    m = json.loads(r.read().decode("utf-8"))
-                if not isinstance(m, dict) or not m.get("version"):
-                    continue
-                if best is None or _vkey(m["version"]) > _vkey(best["version"]):
-                    best = m
-                break
-            except Exception:  # noqa: BLE001
-                continue
-    return best
-
-
-def auto_update_once(store, downloads_dir: Path, log, busy=None) -> str:
-    """检查一次并（如需要）下载+启动安装器。返回人类可读结果。"""
-    if os.environ.get("MCMODXZ_NO_AUTOUPDATE"):
-        return "自动更新已禁用（环境变量）"
-    import hashlib as _hl
-    import subprocess as _sp
-    import urllib.request as _u
-    try:
-        m = _fetch_manifest_any(store)
-    except Exception as e:  # noqa: BLE001
-        return f"检查失败：{e}"
-    if not m:
-        return "清单不可达"
-    latest = str(m.get("version") or "")
-    if _vkey(latest) <= _vkey(APP_VERSION):
-        return f"已是最新（{APP_VERSION}）"
-    url = str(m.get("url") or "").strip()
-    sha = str(m.get("sha256") or "").strip().lower()
-    size = int(m.get("size") or 0)
-    if not url.lower().startswith(("http://", "https://")):
-        return f"清单 {latest} 地址无效"
-    if size and size > 200 * 1024 * 1024:
-        return f"清单 {latest} 安装包过大，跳过"
-    if busy is not None:
-        try:
-            if busy():
-                return f"发现 {latest}，但有任务在跑，稍后自动重试"
-        except Exception:  # noqa: BLE001
-            pass
-    downloads_dir.mkdir(parents=True, exist_ok=True)
-    dest = downloads_dir / f"MCMODXZ-安装程序-v{latest}.exe"
-
-    def _sha(path: Path) -> str:
-        h = _hl.sha256()
-        with open(path, "rb") as f:
-            for c in iter(lambda: f.read(1 << 20), b""):
-                h.update(c)
-        return h.hexdigest()
-
-    ok = dest.is_file() and (not sha or len(sha) != 64 or set(sha) == {"0"} or _sha(dest) == sha)
-    if not ok:
-        log(f"发现新版本 {latest}，开始下载…")
-        tmp = dest.with_suffix(".part")
-        got = 0
-        try:
-            for opener in (_u.build_opener(_u.ProxyHandler({})), _u.build_opener()):
-                try:
-                    req = _u.Request(url, headers={"User-Agent": "MCMODXZ"})
-                    with opener.open(req, timeout=60) as r, open(tmp, "wb") as f:
-                        while True:
-                            b = r.read(1 << 20)
-                            if not b:
-                                break
-                            f.write(b)
-                            got += len(b)
-                    break
-                except Exception:  # noqa: BLE001
-                    got = 0
-                    continue
-            if not got:
-                return f"下载 {latest} 失败（所有线路不可用）"
-            tmp.replace(dest)
-        except Exception as e:  # noqa: BLE001
-            return f"下载 {latest} 失败：{e}"
-    if sha and len(sha) == 64 and set(sha) != {"0"}:
-        real = _sha(dest)
-        if real != sha:
-            try:
-                dest.unlink()
-            except OSError:
-                pass
-            return f"{latest} 安装包 sha256 不符，已丢弃"
-    try:
-        _sp.Popen([str(dest), "--auto"])
-        return f"已下载并启动 {latest} 安装器，应用将退出并自动升级"
-    except OSError as e:
-        return f"{latest} 安装器启动失败：{e}"
-
-
-def start_auto_update(store, downloads_dir: Path, log, busy=None) -> None:
-    """后台常驻：启动后 2 分钟首次检查，之后每 N 小时一次（0=关闭）。"""
-    if os.environ.get("MCMODXZ_NO_AUTOUPDATE"):
-        log("自动更新：已通过环境变量禁用")
-        return
-
-    def _loop():
-        time.sleep(120)
-        while True:
-            try:
-                if (store.get_meta("auto_update") or "1") == "1":
-                    log("自动更新检查：" + auto_update_once(store, downloads_dir, log, busy=busy))
-            except Exception as e:  # noqa: BLE001
-                log(f"自动更新异常：{e}")
-            try:
-                hours = float(store.get_meta("auto_update_interval_h") or 6)
-            except (TypeError, ValueError):
-                hours = 6.0
-            if hours <= 0:
-                return
-            time.sleep(max(600, int(hours * 3600)))
-
-    threading.Thread(target=_loop, daemon=True).start()
 
 
 def _norm_name(s: str) -> str:

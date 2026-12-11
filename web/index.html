@@ -1986,7 +1986,7 @@ async function checkUpdate(auto) {
           openDlModal();
         } catch (e) { toast(e.message, "err"); }
       };
-      bar.classList.remove("hidden");
+      if (SHOW_UPDATE_UI) bar.classList.remove("hidden");
       if (hint) hint.textContent = `线上最新 ${r.latest}`;
     } else {
       bar.classList.add("hidden");
@@ -2299,7 +2299,7 @@ setInterval(() => {
     await refreshAll();
     if (S.char && S.char !== "all" && $("#selChar")) $("#selChar").value = S.char;
     startPolling();   // 常驻监视：后台触发的任务也能实时更新界面
-    if (SHOW_UPDATE_UI) checkUpdate(true);   // 启动静默检查新版本（界面隐藏时不做）
+    checkUpdate(true);   // 启动静默检查新版本（结果只写内部状态，不显示界面）
     /* 更新安装包下载完成 → 横幅变"立即安装"（全自动更新闭环的最后一步） */
     let _updCountdown = null;
     function updReadyUI(pth) {

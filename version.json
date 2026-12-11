@@ -1,7 +1,7 @@
 {
- "version": "1.51.13",
- "notes": "v1.51.13 自动更新改为后端常驻：界面隐藏更新入口，但应用启动2分钟后自动检查、此后每6小时一次；发现新版自动下载+校验sha256+静默安装并重启；有任务在跑时跳过本轮；日志见 data/auto_update.log。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.13/MCMODXZ-Setup-1.51.13.exe",
- "sha256": "0de5f4c01d690180a1a78feb86993351a1bf5422e177714ff988f4a9976bf265",
- "size": 39833230
+ "version": "1.51.14",
+ "notes": "v1.51.14 界面隐藏「应用更新」整块（清单地址/立即检查/版本提示）；检查版本的功能与接口保留，后台仍静默检查，不显示任何入口或横幅。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.51.14/MCMODXZ-Setup-1.51.14.exe",
+ "sha256": "30ebb61eaf3dbcb5a46b555d9d239a50d5f35b883097d1b151eb6974ea4d6e27",
+ "size": 39824831
 }
