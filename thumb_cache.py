@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-USER_AGENT = "MCMODXZ-thumbcache/1.0 (personal local tool)"
+USER_AGENT = "MODXZ-thumbcache/1.0 (personal local tool)"
 
 _GB_SIZE = re.compile(r"/\d{2,4}-90_")
 

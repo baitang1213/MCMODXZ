@@ -528,9 +528,29 @@ class DownloadManager:
             e["rate_bps"] = 0
             e["eta_s"] = None
             rs = list(self._responses.get(did) or [])
-        for r in rs:                       # 异步强关连接（避免卡在僵死读取上）
+            runner = self._runners.get(did)
+        # 立即强关连接；随后短暂等待下载线程退出，避免句柄未释放导致残留
+        for r in rs:
             threading.Thread(target=_safe_close, args=(r,), daemon=True).start()
-        self._cleanup_temp_async(e)
+        if runner is not None and runner.is_alive():
+            runner.join(timeout=6.0)
+
+        def clean():
+            # 等待 0~5 秒，让关闭调用真正生效，再反复清残留
+            time.sleep(0.2)
+            for _ in range(60):
+                try:
+                    if self._cleanup_temp(e) == 0:
+                        return
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.5)
+            try:
+                self._cleanup_temp(e)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=clean, daemon=True).start()
         return True
 
     def pause(self, did: str) -> bool:

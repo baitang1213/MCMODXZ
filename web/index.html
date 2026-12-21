@@ -910,7 +910,7 @@
 
         <div id="settingsLowerLine" style="border-top:1px solid var(--line);margin-top:18px"></div>
     <details id="advSettings" style="margin-top:10px">
-        <summary style="cursor:pointer;color:var(--dim);font-size:12px;letter-spacing:.06em">高级设置（Nexus Mods API Key · 代理地址 · 线路测速）</summary>
+        <summary style="cursor:pointer;color:var(--dim);font-size:12px;letter-spacing:.06em">高级设置</summary>
       <div class="sec-title">Nexus Mods API Key</div>
       <div class="keybox">
         <input id="nxKey" type="password" placeholder="粘贴 Nexus API Key（可留空，仅影响下载直链）">
@@ -990,6 +990,18 @@
   </div>
 </div>
 
+<div id="dlModeModal" class="modal hidden">
+  <div class="modal-card" style="max-width:420px">
+    <div class="modal-head"><b id="dlModeTitle">选择下载方式</b><button id="dlModeClose" class="btn ghost">关闭</button></div>
+    <div class="dim" id="dlModeHint" style="font-size:12px">请选择要把下载直链交给哪个下载器。</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button class="btn primary" data-dlmode="internal" style="flex:1">内置下载器</button>
+      <button class="btn accent" data-dlmode="idm" style="flex:1">IDM</button>
+      <button class="btn ghost" data-dlmode="gopeed" style="flex:1">Gopeed</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast hidden"></div>
 
 <button id="backTopBtn" class="back-top" type="button" aria-label="一键返回顶部" data-tip="一键返回顶部"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-8 8h5v8h6v-8h5z" fill="currentColor"/></svg></button>
@@ -1031,6 +1043,15 @@ function saveFilters() {
       game: S.game, q: S.q, char: S.char, sort: S.sort, rated: S.rated,
       fetched: S.fetched, fmt: S.fmt, perpage: S.perpage,
     }));
+    // 同步写入每个游戏的筛选记忆，切换游戏立刻可用
+    const g = S.game;
+    const m = GAME_MEMORY[g] || (GAME_MEMORY[g] = {});
+    m.filters = {
+      gb: { q: S.q, char: S.char, sort: S.sort, rated: S.rated, fetched: S.fetched, fmt: S.fmt || "" },
+      nx: { q: NX.q, char: NX.char, sort: NX.sort, files: NX.files, adult: NX.adult, fmt: NX.fmt || "" },
+      md: { q: MD.q, char: MD.char, sort: MD.sort, mode: MD.mode || "all" },
+    };
+    localStorage.setItem(GAME_MEM_KEY, JSON.stringify(GAME_MEMORY));
   } catch (e) { /* 隐私模式等忽略 */ }
 }
 function loadFilters() {
@@ -1058,16 +1079,71 @@ function saveGameMemory(game) {
     const m = GAME_MEMORY[g] || (GAME_MEMORY[g] = {});
     m.src = SRC;
     if (SRC === "gb") m.gbPage = S.page; else if (SRC === "nexus") m.nxPage = NX.page; else m.mdPage = MD.page;
+    m.filters = {
+      gb: { q: S.q, char: S.char, sort: S.sort, rated: S.rated, fetched: S.fetched, fmt: S.fmt || "" },
+      nx: { q: NX.q, char: NX.char, sort: NX.sort, files: NX.files, adult: NX.adult, fmt: NX.fmt || "" },
+      md: { q: MD.q, char: MD.char, sort: MD.sort, mode: MD.mode || "all" },
+    };
     m.scrollY = Math.round(window.scrollY || 0);
     localStorage.setItem(GAME_MEM_KEY, JSON.stringify(GAME_MEMORY));
   } catch (e) { /* 忽略 */ }
 }
+function applySourceMemory(src, g) {
+  const m = GAME_MEMORY[g] || {};
+  const f = m.filters || {};
+  if (src === "gb") {
+    const gb = f.gb || {};
+    S.q = typeof gb.q === "string" ? gb.q : "";
+    S.char = typeof gb.char === "string" && gb.char ? gb.char : "all";
+    S.sort = typeof gb.sort === "string" && gb.sort ? gb.sort : "updated_desc";
+    S.rated = typeof gb.rated === "string" && gb.rated ? gb.rated : "all";
+    S.fetched = typeof gb.fetched === "string" && gb.fetched ? gb.fetched : "all";
+    S.fmt = typeof gb.fmt === "string" ? gb.fmt : "";
+    S.page = Math.max(1, parseInt(m.gbPage || 1, 10) || 1);
+  } else if (src === "nexus") {
+    const nx = f.nx || {};
+    NX.q = typeof nx.q === "string" ? nx.q : "";
+    NX.char = typeof nx.char === "string" && nx.char ? nx.char : "all";
+    NX.sort = typeof nx.sort === "string" && nx.sort ? nx.sort : "updated_desc";
+    NX.files = typeof nx.files === "string" && nx.files ? nx.files : "all";
+    NX.adult = typeof nx.adult === "string" && nx.adult ? nx.adult : "all";
+    NX.fmt = typeof nx.fmt === "string" ? nx.fmt : "";
+    NX.page = Math.max(1, parseInt(m.nxPage || 1, 10) || 1);
+  } else if (src === "modulus") {
+    const md = f.md || {};
+    MD.q = typeof md.q === "string" ? md.q : "";
+    MD.char = typeof md.char === "string" && md.char ? md.char : "all";
+    MD.sort = typeof md.sort === "string" && md.sort ? md.sort : "updated_desc";
+    MD.mode = typeof md.mode === "string" && md.mode ? md.mode : "all";
+    MD.page = Math.max(1, parseInt(m.mdPage || 1, 10) || 1);
+  }
+}
 function applyGameMemoryUI(g) {
   const m = GAME_MEMORY[g] || {};
-  if (m.src === "modulus") SRC = "modulus"; else SRC = (m.src === "nexus" && !!NEXUS_DOMAINS[g]) ? "nexus" : "gb";
+  const f = m.filters || {};
+  const gb = f.gb || {};
+  const nx = f.nx || {};
+  const md = f.md || {};
+  S.q = typeof gb.q === "string" ? gb.q : "";
+  S.char = typeof gb.char === "string" && gb.char ? gb.char : "all";
+  S.sort = typeof gb.sort === "string" && gb.sort ? gb.sort : "updated_desc";
+  S.rated = typeof gb.rated === "string" && gb.rated ? gb.rated : "all";
+  S.fetched = typeof gb.fetched === "string" && gb.fetched ? gb.fetched : "all";
+  S.fmt = typeof gb.fmt === "string" ? gb.fmt : "";
+  if (SRC === "modulus") SRC = "modulus"; else SRC = (m.src === "nexus" && !!NEXUS_DOMAINS[g]) ? "nexus" : "gb";
   S.page = Math.max(1, parseInt(m.gbPage || 1, 10) || 1);
   NX.page = Math.max(1, parseInt(m.nxPage || 1, 10) || 1);
   MD.page = Math.max(1, parseInt(m.mdPage || 1, 10) || 1);
+  NX.q = typeof nx.q === "string" ? nx.q : "";
+  NX.char = typeof nx.char === "string" && nx.char ? nx.char : "all";
+  NX.sort = typeof nx.sort === "string" && nx.sort ? nx.sort : "updated_desc";
+  NX.files = typeof nx.files === "string" && nx.files ? nx.files : "all";
+  NX.adult = typeof nx.adult === "string" && nx.adult ? nx.adult : "all";
+  NX.fmt = typeof nx.fmt === "string" ? nx.fmt : "";
+  MD.q = typeof md.q === "string" ? md.q : "";
+  MD.char = typeof md.char === "string" && md.char ? md.char : "all";
+  MD.sort = typeof md.sort === "string" && md.sort ? md.sort : "updated_desc";
+  MD.mode = typeof md.mode === "string" && md.mode ? md.mode : "all";
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.src === SRC));
   $("#wrapGb").classList.toggle("hidden", SRC !== "gb");
   $("#wrapNexus").classList.toggle("hidden", SRC !== "nexus");
@@ -1405,13 +1481,18 @@ async function loadStats() {
   $("#cntGb").textContent = st.total_mods ? `（${fmtN(st.total_mods)}）` : "";
   if (SRC === "gb" || SRC === "modulus") renderChips();
 
-  const sel = $("#selChar"), cur = sel.value;
+  const sel = $("#selChar");
+  // 用状态里的筛选值恢复，避免 UI 还停留在上一个游戏的角色列表时误判为不存在
+  const cur = S.char || "all";
   sel.innerHTML = `<option value="all">全部角色（${st.categories.length}）</option>` +
     buildCharOptions(st.categories);
   fillMissingCharCn(st.categories);
-  sel.value = (cur && cur !== "all") ? cur : (S.char || "all");
+  sel.value = (cur && cur !== "all") ? cur : "all";
   if (!sel.value) sel.value = "all";
-  if (sel.value !== (cur || "all")) sel.value = "all";   // 原选项已消失时回到「全部」
+  if (sel.value !== cur) {
+    sel.value = "all";   // 原选项已消失时回到「全部」
+    if (S.char !== "all") { S.char = "all"; saveFilters(); }
+  }
 
   if (st.min_interval) {
     const sel = $("#selInterval");
@@ -1440,6 +1521,8 @@ let FAV_MODE = false;
 let FAVS = { wuwa: [], zzz: [], nte: [], silver: [], azur: [] };
 const FAVNX_KEY = "mcmx.favorites.nx.v1";
 let FAVNXS = { wuwa: [], zzz: [], nte: [], silver: [], azur: [] };
+const FAVMD_KEY = "mcmx.favorites.md.v1";
+let FAVMD = { wuwa: [], zzz: [], nte: [], silver: [], azur: [] };
 try {
   const sn = JSON.parse(localStorage.getItem(FAVNX_KEY) || "{}") || {};
   for (const g of ["wuwa", "zzz", "nte", "silver", "azur"]) if (Array.isArray(sn[g])) FAVNXS[g] = sn[g].map(Number).filter(Number.isFinite);
@@ -1448,14 +1531,29 @@ try {
   const saved = JSON.parse(localStorage.getItem(FAV_KEY) || "{}") || {};
   for (const g of ["wuwa", "zzz", "nte", "silver", "azur"]) if (Array.isArray(saved[g])) FAVS[g] = saved[g].map(Number).filter(Number.isFinite);
 } catch (e) { /* 忽略损坏的收藏数据 */ }
+try {
+  const savedMd = JSON.parse(localStorage.getItem(FAVMD_KEY) || "{}") || {};
+  for (const g of ["wuwa", "zzz", "nte", "silver", "azur"]) if (Array.isArray(savedMd[g])) FAVMD[g] = savedMd[g].map(Number).filter(Number.isFinite);
+} catch (e) { /* 忽略损坏的收藏数据 */ }
 function favIds(game = S.game) { return FAVS[game] || []; }
 function isFav(id) { return favIds().includes(Number(id)); }
 function favNxIds(game = S.game) { return FAVNXS[game] || []; }
 function isFavNx(id) { return favNxIds().includes(Number(id)); }
 function saveFavs() { try { localStorage.setItem(FAV_KEY, JSON.stringify(FAVS)); } catch (e) {} }
 function saveFavNx() { try { localStorage.setItem(FAVNX_KEY, JSON.stringify(FAVNXS)); } catch (e) {} }
+function favMdIds(game = S.game) { return FAVMD[game] || []; }
+function isMdFav(id) { return favMdIds().includes(Number(id)); }
+function saveFavMd() { try { localStorage.setItem(FAVMD_KEY, JSON.stringify(FAVMD)); } catch (e) {} }
+function toggleMdFavorite(id) {
+  id = Number(id);
+  const arr = favMdIds().slice(); const at = arr.indexOf(id); const added = at < 0;
+  if (added) arr.push(id); else arr.splice(at, 1);
+  FAVMD[S.game] = arr; saveFavMd(); updateFavUI(); mdRender();
+  toast(added ? "已加入收藏" : "已取消收藏", "ok");
+  if (FAV_MODE && !added) mdLoad();
+}
 function updateFavUI() {
-  const n = $("#favCount"); if (n) n.textContent = String(favIds().length + favNxIds().length);
+  const n = $("#favCount"); if (n) n.textContent = String(favIds().length + favNxIds().length + favMdIds().length);
   document.querySelectorAll("[data-fav]").forEach(b => {
     const on = isFav(parseInt(b.dataset.fav));
     b.classList.toggle("faved", on); b.textContent = on ? "♥" : "♡";
@@ -1463,6 +1561,11 @@ function updateFavUI() {
   });
   document.querySelectorAll("[data-nxfav]").forEach(b => {
     const on = isFavNx(parseInt(b.dataset.nxfav));
+    b.classList.toggle("faved", on); b.textContent = on ? "♥" : "♡";
+    b.title = on ? "取消收藏" : "收藏";
+  });
+  document.querySelectorAll("[data-mdfav]").forEach(b => {
+    const on = isMdFav(parseInt(b.dataset.mdfav));
     b.classList.toggle("faved", on); b.textContent = on ? "♥" : "♡";
     b.title = on ? "取消收藏" : "收藏";
   });
@@ -1614,9 +1717,11 @@ function renderCards() {
           ${m.fmt_tag ? `<span class="mc-tag fmt">${esc(m.fmt_tag)}</span>` : ""}
           ${m.rated ? `<span class="mc-tag r18">18+</span>` : ""}
         </div>
+        <div class="mc-stats"><span>⬇ ${fmtN(m.downloads || 0)}</span></div>
         <div class="mc-actions">
           <button class="mc-fav ${isFav(m.id) ? "faved" : ""}" data-fav="${m.id}" title="${isFav(m.id) ? "取消收藏" : "收藏"}">${isFav(m.id) ? "♥" : "♡"}</button>
-          <button class="mc-btn main" data-exp="${m.id}">下载 / 详情</button>
+          <button class="mc-btn main" data-dl="${m.id}">下载</button>
+          <button class="mc-btn alt" data-exp="${m.id}">详情</button>
           ${m.links_fetched
             ? `<a class="mc-btn alt" href="${esc(m.url)}" data-openurl="${esc(m.url)}" target="_blank" rel="noreferrer">页面</a>`
             : `<button class="mc-btn alt" data-fetch="${m.id}">抓取</button>`}
@@ -1656,6 +1761,8 @@ $("#cardwrap").addEventListener("click", async (e) => {
       if (r.started) startPolling(true); } catch (err) { toast(err.message, "err"); }
     return;
   }
+  const dl = t.closest("[data-dl]");
+  if (dl) { showGbDownloadPicker([parseInt(dl.dataset.dl)]); return; }
   const ex = t.closest("[data-exp]");
   if (ex) {
     openModDetail(parseInt(ex.dataset.exp));
@@ -1664,7 +1771,7 @@ $("#cardwrap").addEventListener("click", async (e) => {
 });
 
 function syncBodyScrollLock() {
-  const locked = !$("#modDetailModal").classList.contains("hidden") || !$("#imgModal").classList.contains("hidden");
+  const locked = !$("#modDetailModal").classList.contains("hidden") || !$("#imgModal").classList.contains("hidden") || !$("#dlModeModal").classList.contains("hidden");
   document.body.classList.toggle("modal-open", locked);
 }
 function closeModDetail() { $("#modDetailModal").classList.add("hidden"); syncBodyScrollLock(); }
@@ -1755,18 +1862,41 @@ function updateSelBar() {
   $("#btnExportSel").disabled = !n;
 }
 
-async function batchDownload(source) {
-  const ids = source === "nexus" ? [...NX.selected] : [...S.selected];
+let _gbPickIds = [];
+function showGbDownloadPicker(ids) {
+  _gbPickIds = (ids || []).map(Number).filter(Number.isFinite);
+  if (!_gbPickIds.length) { toast("没有要下载的 Mod", "warn"); return; }
+  $("#dlModeTitle").textContent = "选择下载方式";
+  $("#dlModeHint").textContent = "共 " + fmtN(_gbPickIds.length) + " 个 Mod，请选择要把下载直链交给哪个下载器。";
+  $("#dlModeModal").classList.remove("hidden"); syncBodyScrollLock();
+}
+function closeDlModePicker() { $("#dlModeModal").classList.add("hidden"); syncBodyScrollLock(); }
+$("#dlModeClose").onclick = closeDlModePicker;
+$("#dlModeModal").addEventListener("click", (e) => { if (e.target === $("#dlModeModal")) closeDlModePicker(); });
+$("#dlModeModal").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-dlmode]"); if (!b) return;
+  const mode = b.dataset.dlmode; const ids = _gbPickIds;
+  closeDlModePicker();
+  await downloadIds("gb", ids, mode);
+});
+async function downloadIds(source, ids, forcedMode = "") {
   if (!ids.length) { toast("请先勾选要下载的 Mod", "warn"); return; }
   try {
-    const r = await post("/api/downloads/batch", { game: S.game, source, ids });
-    if (r.ok === false) { toast(r.message || "批量下载失败", "err"); return; }
+    const r = await post("/api/downloads/batch", { game: S.game, source, ids,
+      mode: forcedMode || "internal" });
+    if (r.ok === false) { toast(r.message || "下载失败", "err"); return; }
     const bits = [`新加入 ${r.queued} 个`];
     if (r.existing) bits.push(`已在队列 ${r.existing} 个`);
     if (r.no_file) bits.push(`无文件 ${r.no_file} 个`);
     if (r.failed) bits.push(`失败 ${r.failed} 个`);
-    toast(`批量下载：${bits.join("，")}`, (r.queued + r.existing) ? "ok" : "warn");
-  } catch (e) { toast("批量下载失败：" + e.message, "err"); }
+    const _modeTxt = r.mode === "gopeed" ? "已推送到 Gopeed" : (r.mode === "idm" ? "已推送到 IDM" : "下载");
+    const _tid = (r.task_ids && r.task_ids[0]) ? String(r.task_ids[0]).slice(0,6)+"…" : "";
+    toast(_modeTxt + (_tid ? `（任务 ${_tid}）` : `：${bits.join("，")}`), (r.queued + r.existing) ? "ok" : "warn");
+  } catch (e) { toast("下载失败：" + e.message, "err"); }
+}
+async function batchDownload(source) {
+  const ids = source === "nexus" ? [...NX.selected] : [...S.selected];
+  await downloadIds(source, ids);
 }
 $("#btnBatchDl").onclick = () => batchDownload("gb");
 $("#nxBatchDl").onclick = () => batchDownload("nexus");
@@ -2064,7 +2194,7 @@ function nxFillCharOptions() {
   sel.innerHTML = `<option value="all">全部角色（${arr.length}）</option>` + buildCharOptions(arr);
   const has = [...sel.options].some(o => o.value === cur);
   sel.value = has ? cur : "all";
-  if (!has) NX.char = "all";
+  if (!has && NX.char !== "all") { NX.char = "all"; saveFilters(); }
 }
 
 async function nxLoadSettings() {
@@ -2208,10 +2338,10 @@ function nxRender() {
           ${m.adult ? `<span class="mc-tag r18">18+</span>` : ""}
           <span class="mc-tag">${m.files_fetched ? `${m.file_count || 0} 个文件` : "未抓取"}</span>
         </div>
-        <div class="mc-stats"><span>⬇ ${fmtN(m.downloads)}</span><span>★ ${fmtN(m.endorsements)}</span></div>
+        <div class="mc-stats"><span>⬇ ${fmtN(m.downloads)}</span></div>
         <div class="mc-actions">
           <button class="mc-fav ${isFavNx(m.id) ? "faved" : ""}" data-nxfav="${m.id}" title="${isFavNx(m.id) ? "取消收藏" : "收藏"}">${isFavNx(m.id) ? "♥" : "♡"}</button>
-          <button class="mc-btn main" data-nxexp="${m.id}">详情</button>
+          <button class="mc-btn main" data-nxexp="${m.id}">下载 / 详情</button>
           ${m.files_fetched ? `<a class="mc-btn alt" href="${esc(m.url)}" data-openurl="${esc(m.url)}" target="_blank" rel="noreferrer">页面</a>` : `<button class="mc-btn alt" data-nxfetch="${m.id}">抓取</button>`}
         </div>
       </div>
@@ -2283,7 +2413,7 @@ async function nxLoadDetail(id) {
           <td class="num">${fmtPub(f)}</td>
           <td>
             <div class="btnrow">
-              <button class="btn xs accent" data-nxdl="${id}:${f.id}">获取直链</button>
+              ${(NX.settings && NX.settings.is_premium) ? `<button class="btn xs accent" data-nxdl="${id}:${f.id}">获取直链</button>` : ''}
               <a class="btn xs ghost" href="${esc(nxManualUrl(id, f.id))}" data-openurl="${esc(nxManualUrl(id, f.id))}" target="_blank" rel="noreferrer">文件页</a>
               <span class="nxdl" id="nxdl-${id}-${f.id}"></span>
             </div>
@@ -2398,6 +2528,8 @@ document.addEventListener("click", async (e) => {
     } catch (err) { toast(err.message, "err"); }
     return;
   }
+  const cardDl = t.closest("[data-nxdl2]");
+  if (cardDl) { await downloadIds("nexus", [parseInt(cardDl.dataset.nxdl2)]); return; }
   const expId = t.getAttribute("data-nxexp");
   if (expId) {
     nxOpenModDetail(parseInt(expId));
@@ -2452,13 +2584,13 @@ $("#nxExportSel").onclick = () => nxExport("ids", "csv");
 let nxqTimer = null;
 $("#nxQ").addEventListener("input", () => {
   clearTimeout(nxqTimer);
-  nxqTimer = setTimeout(() => { NX.q = $("#nxQ").value.trim(); NX.page = 1; nxLoad(); }, 400);
+  nxqTimer = setTimeout(() => { NX.q = $("#nxQ").value.trim(); NX.page = 1; saveFilters(); nxLoad(); }, 400);
 });
-$("#nxSort").onchange = () => { NX.sort = $("#nxSort").value; NX.page = 1; nxLoad(); };
-$("#nxFiles").onchange = () => { NX.files = $("#nxFiles").value; NX.page = 1; nxLoad(); };
-$("#nxFmt").onchange = () => { NX.fmt = $("#nxFmt").value; NX.page = 1; nxLoad(); };
-$("#nxAdult").onchange = () => { NX.adult = $("#nxAdult").value; NX.page = 1; nxLoad(); };
-$("#nxChar").onchange = () => { NX.char = $("#nxChar").value; NX.page = 1; nxLoad(); };
+$("#nxSort").onchange = () => { NX.sort = $("#nxSort").value; NX.page = 1; saveFilters(); nxLoad(); };
+$("#nxFiles").onchange = () => { NX.files = $("#nxFiles").value; NX.page = 1; saveFilters(); nxLoad(); };
+$("#nxFmt").onchange = () => { NX.fmt = $("#nxFmt").value; NX.page = 1; saveFilters(); nxLoad(); };
+$("#nxAdult").onchange = () => { NX.adult = $("#nxAdult").value; NX.page = 1; saveFilters(); nxLoad(); };
+$("#nxChar").onchange = () => { NX.char = $("#nxChar").value; NX.page = 1; saveFilters(); nxLoad(); };
 document.querySelectorAll(".nx-fetch-game").forEach(r => r.addEventListener("change", updateNxEst));
 
 /* ---------------- 模序 Modulus ---------------- */
@@ -2479,11 +2611,23 @@ async function mdLoadSettings() {
   if (sel) {
     const cur = MD.char;
     sel.innerHTML = `<option value="all">全部角色（${(st.char_counts || []).length}）</option>` + buildCharOptions(st.char_counts || []);
-    if ([...sel.options].some(o => o.value === cur)) sel.value = cur; else { sel.value = "all"; MD.char = "all"; }
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+    else if (MD.char !== "all") { sel.value = "all"; MD.char = "all"; saveFilters(); }
+    else sel.value = "all";
   }
   renderChips();
 }
+async function mdLoadFavorites() {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  const ids = favMdIds();
+  if (!ids.length) { MD.total = 0; MD.items = []; mdRender(); return; }
+  const p = new URLSearchParams({ game: _vg, ids: ids.join(","), perpage: String(MD.perpage), page: "1" });
+  const d = await api("/api/modulus/mods?" + p.toString());
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+  MD.total = d.total; MD.items = d.items; mdRender();
+}
 async function mdLoad(append = false) {
+  if (FAV_MODE) return await mdLoadFavorites();
   const _vseq = VIEW_SEQ, _vg = S.game;
   try {
     if (append) {
@@ -2520,6 +2664,7 @@ function mdRender() {
       <div class="dim" style="font-size:11px">作者：${esc(m.author || '—')} · ⬇ ${fmtN(m.downloads || 0)} · ${esc((m.updated_at || '').slice(0, 10))}</div>
       ${m.description_short ? `<div class="dim" style="font-size:11px;margin-top:4px">${esc(String(m.description_short).replace(/\s+/g, ' ').slice(0, 90))}…</div>` : ''}
       <div class="mc-actions">
+        <button class="mc-fav ${isMdFav(m.id) ? "faved" : ""}" data-mdfav="${m.id}" title="${isMdFav(m.id) ? "取消收藏" : "收藏"}">${isMdFav(m.id) ? "♥" : "♡"}</button>
         <button class="mc-btn main" data-mddl="${m.id}">下载</button>
         <button class="mc-btn alt" data-mddetail="${m.id}">详情</button>
         ${m.download_url ? `<a class="mc-btn alt" href="${esc(m.download_url)}" data-openurl="${esc(m.download_url)}" target="_blank" rel="noreferrer">百度网盘</a>` : ''}
@@ -2543,6 +2688,7 @@ async function mdOpenDetail(id) {
   } catch (e) { $("#modDetailBody").textContent = "简介加载失败：" + e.message; }
 }
 $("#mdCardwrap").addEventListener("click", (e) => {
+  const fav = e.target.closest("[data-mdfav]"); if (fav) { toggleMdFavorite(parseInt(fav.dataset.mdfav)); return; }
   const b = e.target.closest("[data-mddetail]"); if (!b) return;
   mdOpenDetail(Number(b.getAttribute("data-mddetail")));
 });
@@ -2595,10 +2741,10 @@ $("#mdLoginBtn").onclick = async () => {
 $("#mdLogoutBtn").onclick = async () => {
   try { await post("/api/modulus/logout", {}); toast("已退出模序账号", "ok"); await mdAccountRefresh(); } catch (e) { toast(e.message, "err"); }
 };
-$("#mdQ").addEventListener("input", () => { clearTimeout(window._mdqTimer); window._mdqTimer = setTimeout(() => { MD.q = $("#mdQ").value.trim(); MD.page = 1; mdLoad(); }, 400); });
-$("#mdSort").onchange = () => { MD.sort = $("#mdSort").value; MD.page = 1; mdLoad(); };
-$("#mdChar").onchange = () => { MD.char = $("#mdChar").value; MD.page = 1; mdLoad(); };
-$("#mdMode").onchange = () => { MD.mode = $("#mdMode").value; MD.page = 1; mdLoad(); };
+$("#mdQ").addEventListener("input", () => { clearTimeout(window._mdqTimer); window._mdqTimer = setTimeout(() => { MD.q = $("#mdQ").value.trim(); MD.page = 1; saveFilters(); mdLoad(); }, 400); });
+$("#mdSort").onchange = () => { MD.sort = $("#mdSort").value; MD.page = 1; saveFilters(); mdLoad(); };
+$("#mdChar").onchange = () => { MD.char = $("#mdChar").value; MD.page = 1; saveFilters(); mdLoad(); };
+$("#mdMode").onchange = () => { MD.mode = $("#mdMode").value; MD.page = 1; saveFilters(); mdLoad(); };
 $("#mdSyncAll").onclick = async () => {
   const games = [...document.querySelectorAll(".md-sync-game:checked")].map(x => x.value);
   if (!games.length) { toast("请至少选择一个游戏", "err"); return; }
@@ -2611,24 +2757,47 @@ $("#mdSyncAll").onclick = async () => {
 };
 
 /* ---------------- 数据源切换 ---------------- */
+function syncFilterUI() {
+  if ($("#inpQ")) $("#inpQ").value = S.q || "";
+  if ($("#selChar")) $("#selChar").value = S.char || "all";
+  if ($("#selSort")) $("#selSort").value = S.sort || "updated_desc";
+  if ($("#selRated")) $("#selRated").value = S.rated || "all";
+  if ($("#selFetched")) $("#selFetched").value = S.fetched || "all";
+  if ($("#selFmt")) $("#selFmt").value = S.fmt || "";
+  if ($("#nxQ")) $("#nxQ").value = NX.q || "";
+  if ($("#nxChar")) $("#nxChar").value = NX.char || "all";
+  if ($("#nxSort")) $("#nxSort").value = NX.sort || "updated_desc";
+  if ($("#nxFiles")) $("#nxFiles").value = NX.files || "all";
+  if ($("#nxAdult")) $("#nxAdult").value = NX.adult || "all";
+  if ($("#nxFmt")) $("#nxFmt").value = NX.fmt || "";
+  if ($("#mdQ")) $("#mdQ").value = MD.q || "";
+  if ($("#mdChar")) $("#mdChar").value = MD.char || "all";
+  if ($("#mdSort")) $("#mdSort").value = MD.sort || "updated_desc";
+  if ($("#mdMode")) $("#mdMode").value = MD.mode || "all";
+  syncFmtFilterVisibility();
+}
 document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", async () => {
   const _vseq = ++VIEW_SEQ;
   if (SRC !== tab.dataset.src) saveGameMemory();
   SRC = tab.dataset.src;
   saveGameMemory();
+  syncFilterUI();
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === tab));
   $("#wrapGb").classList.toggle("hidden", SRC !== "gb");
   $("#wrapNexus").classList.toggle("hidden", SRC !== "nexus");
   $("#wrapModulus").classList.toggle("hidden", SRC !== "modulus");
   renderChips();
   if (SRC === "nexus") {
+    applySourceMemory(SRC, S.game); syncFilterUI();
     try { await nxLoadSettings(); if (_vseq !== VIEW_SEQ) return; await nxLoad(); }
     catch (e) { toast("Nexus 加载失败：" + e.message, "err"); }
   } else if (SRC === "modulus") {
+    applySourceMemory(SRC, S.game); syncFilterUI();
     try { await mdLoadSettings(); if (_vseq !== VIEW_SEQ) return; await mdLoad(); }
     catch (e) { toast("模序加载失败：" + e.message, "err"); }
   } else {
-    const mm = GAME_MEMORY[S.game] || {}; S.page = Math.max(1, parseInt(mm.gbPage || 1, 10) || 1);
+    applySourceMemory(SRC, S.game);
+    syncFilterUI();
     try { await loadMods(); } catch (e) { toast(e.message, "err"); }
   }
 }));
@@ -2673,16 +2842,27 @@ document.querySelectorAll(".gtab").forEach(btn => btn.addEventListener("click", 
   const _vseq = ++VIEW_SEQ;
   saveGameMemory(S.game);
   const mem = GAME_MEMORY[g] || {};
-  S.game = g; S.char = "all"; S.q = ""; S.fmt = ""; S.selected.clear();
-  NX.char = "all"; if ($("#nxChar")) $("#nxChar").value = "all";
-  NX.fmt = ""; if ($("#nxFmt")) $("#nxFmt").value = "";
-  MD.q = ""; MD.char = "all"; MD.sort = "updated_desc"; MD.mode = "all"; MD.page = 1;
-  if ($("#mdQ")) $("#mdQ").value = ""; if ($("#mdChar")) $("#mdChar").value = "all";
-  if ($("#mdSort")) $("#mdSort").value = "updated_desc"; if ($("#mdMode")) $("#mdMode").value = "all";
+  S.game = g; S.selected.clear();
+  NX.cache.clear(); NX.selected.clear(); NX.expanded.clear();
   applyGameMemoryUI(g);
+  applyFiltersToUI();
+  if ($("#inpQ")) $("#inpQ").value = S.q || "";
+  if ($("#selChar")) $("#selChar").value = S.char || "all";
+  if ($("#selSort")) $("#selSort").value = S.sort || "updated_desc";
+  if ($("#selRated")) $("#selRated").value = S.rated || "all";
+  if ($("#selFetched")) $("#selFetched").value = S.fetched || "all";
+  if ($("#selFmt")) $("#selFmt").value = S.fmt || "";
+  if ($("#nxQ")) $("#nxQ").value = NX.q || "";
+  if ($("#nxChar")) $("#nxChar").value = NX.char || "all";
+  if ($("#nxSort")) $("#nxSort").value = NX.sort || "updated_desc";
+  if ($("#nxFiles")) $("#nxFiles").value = NX.files || "all";
+  if ($("#nxAdult")) $("#nxAdult").value = NX.adult || "all";
+  if ($("#nxFmt")) $("#nxFmt").value = NX.fmt || "";
+  if ($("#mdQ")) $("#mdQ").value = MD.q || "";
+  if ($("#mdChar")) $("#mdChar").value = MD.char || "all";
+  if ($("#mdSort")) $("#mdSort").value = MD.sort || "updated_desc";
+  if ($("#mdMode")) $("#mdMode").value = MD.mode || "all";
   syncNexusTabVisibility();
-  if ($("#inpQ")) $("#inpQ").value = "";
-  if ($("#selFmt")) $("#selFmt").value = "";
   syncFmtFilterVisibility();
   saveFilters();
   document.querySelectorAll(".gtab").forEach(x => x.classList.toggle("active", x === btn));

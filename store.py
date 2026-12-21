@@ -1119,6 +1119,18 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
     def modulus_query(self, f: dict, page: int = 1, perpage: int = 100):
         game = (f.get("game") or "wuwa").strip() or "wuwa"
         clauses, args = ["game = ?"], [game]
+        ids = f.get("ids")
+        if ids is not None:
+            try:
+                ids = [int(x) for x in (ids or []) if str(x).strip().lstrip("-").isdigit()]
+            except Exception:  # noqa: BLE001
+                ids = []
+            ids = list(dict.fromkeys(ids))[:5000]
+            if not ids:
+                clauses.append("0")
+            else:
+                clauses.append(f"id IN ({','.join('?' * len(ids))})")
+                args += ids
         q = (f.get("q") or "").strip()
         if q:
             like = "%" + q + "%"

@@ -55,7 +55,7 @@ def _shutdown_after_reply() -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.52.83"
+APP_VERSION = "1.52.90"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -537,8 +537,59 @@ def make_handler(ctx: AppContext):
             self._bytes(s.encode("utf-8"), mime, code)
 
         ALLOWED_OPEN_DOMAINS = ("nexusmods.com", "nexus-cdn.com", "gamebanana.com", "modulus.top", "pan.baidu.com", "pan.quark.cn", "r2.dev")
+        _IDM_PATHS = (
+            r"C:\Program Files (x86)\Internet Download Manager\IDMan.exe",
+            r"C:\Program Files\Internet Download Manager\IDMan.exe",
+            r"D:\IDMpojie\IDMan.exe",
+        )
+        _idm_path_cache = None
 
         @classmethod
+        def _find_idm_exe(cls):
+            if cls._idm_path_cache:
+                return cls._idm_path_cache
+            for cand in cls._IDM_PATHS:
+                if Path(cand).exists():
+                    cls._idm_path_cache = cand
+                    return cand
+            try:
+                ps = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command",
+                     "(Get-CimInstance Win32_Process -Filter \"Name='IDMan.exe'\" | "
+                     "Select-Object -ExpandProperty ExecutablePath -First 1)"],
+                    capture_output=True, text=True, timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                p = (ps.stdout or "").strip()
+                if p and Path(p).exists():
+                    cls._idm_path_cache = p
+                    return p
+            except Exception:  # noqa: BLE001
+                pass
+            return ""
+
+        def _push_external_download(self, url: str, name: str, mode: str):
+            mode = (mode or "").lower()
+            if mode == "gopeed":
+                payload = json.dumps({"req": {"url": url, "name": name}}).encode()
+                req = urllib.request.Request("http://127.0.0.1:9999/api/v1/tasks",
+                                             data=payload, headers={"Content-Type": "application/json"},
+                                             method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        data = json.loads(r.read().decode("utf-8", "ignore"))
+                except Exception as e:  # noqa: BLE001
+                    return {"ok": False, "message": "未连接到 Gopeed（127.0.0.1:9999）"}
+                if int(data.get("code") or 0) != 0:
+                    return {"ok": False, "message": str(data.get("msg") or "Gopeed 推送失败")}
+                return {"ok": True, "message": "已推送到 Gopeed", "task_id": str(data.get("data") or "")}
+            if mode == "idm":
+                exe = self._find_idm_exe()
+                if not exe:
+                    return {"ok": False, "message": "未找到 IDMan.exe，请确认已安装 IDM"}
+                subprocess.Popen([exe, "/a", "/d", url], close_fds=True)
+                return {"ok": True, "message": "已推送到 IDM"}
+            return {"ok": False, "message": "未知的下载方式"}
+
         def _open_allowed(cls, host: str | None) -> bool:
             host = (host or "").lower()
             return any(host == d or host.endswith("." + d) for d in cls.ALLOWED_OPEN_DOMAINS)
@@ -550,8 +601,7 @@ def make_handler(ctx: AppContext):
             if parts.scheme != "https" or not self._open_allowed(parts.hostname):
                 return self._json({"error": "仅允许打开受信任站点（Nexus / GameBanana / 模序 / 网盘）的 https 链接"}, 400)
             try:
-                # Windows 前台锁：浏览器窗口常被当前 Edge 应用窗压在后面，先最小化应用窗，
-                # 打开后把新出现的浏览器窗口提到前台。
+                # Windows 前台锁：不最小化应用，改用临时置顶把新浏览器窗口提到前台。
                 _snap = None; _u32 = None
                 try:
                     import ctypes
@@ -564,21 +614,40 @@ def make_handler(ctx: AppContext):
                         _u32.EnumWindows(_EP(_cb), None)
                         return out
                     _snap = _windows()
-                    fg = _u32.GetForegroundWindow()
-                    if fg: _u32.ShowWindow(fg, 6)   # SW_MINIMIZE，让浏览器浮上来
                 except Exception:  # noqa: BLE001
                     _snap = None
-                webbrowser.open(url)
+                try:
+                    os.startfile(url)                  # ShellExecute：比 webbrowser 更少卡顿
+                except Exception:  # noqa: BLE001
+                    webbrowser.open(url)
                 if _snap is not None:
                     def _front_new():
                         try:
+                            import ctypes
+                            u32 = ctypes.windll.user32; k32 = ctypes.windll.kernel32
+                            _EP = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
                             for _ in range(24):
                                 time.sleep(0.25)
                                 new = [h for h in (_windows() - _snap) if _u32.IsWindowVisible(h)]
-                                if new:
-                                    h = new[-1]
-                                    _u32.ShowWindow(h, 9); _u32.SetForegroundWindow(h)
-                                    return
+                                if not new:
+                                    continue
+                                hwnd = new[-1]
+                                fg = u32.GetForegroundWindow()
+                                cur = k32.GetCurrentThreadId()
+                                fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+                                attached = False
+                                if fg and fg != hwnd and fg_tid and fg_tid != cur:
+                                    attached = bool(u32.AttachThreadInput(cur, fg_tid, True))
+                                u32.keybd_event(0x12, 0, 0, 0)           # ALT down
+                                u32.SetForegroundWindow(hwnd)
+                                u32.keybd_event(0x12, 0, 2, 0)           # ALT up
+                                u32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0053)   # TOPMOST
+                                u32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0053)   # NOTOPMOST
+                                u32.BringWindowToTop(hwnd)
+                                if attached:
+                                    u32.AttachThreadInput(cur, fg_tid, False)
+                                u32.SwitchToThisWindow(hwnd, True)
+                                return
                         except Exception:  # noqa: BLE001
                             pass
                     import threading as _threading
@@ -1167,6 +1236,7 @@ def make_handler(ctx: AppContext):
         def _modulus_filters(self, qs: dict) -> dict:
             return {"q": self._g(qs, "q"), "sort": self._g(qs, "sort", "updated_desc"),
                     "char": self._g(qs, "char", "all"), "mode": self._g(qs, "mode", "all"),
+                    "ids": self._ids(qs) if self._g(qs, "ids") else None,
                     "game": self._g(qs, "game", "wuwa") or "wuwa"}
 
         def _modulus_get(self, path: str, qs: dict):
@@ -1532,6 +1602,7 @@ def make_handler(ctx: AppContext):
         def _downloads_batch(self, body: dict):
             """把勾选的 Mod 加入下载队列：每个 Mod 取最新非归档的主文件。"""
             src = str(body.get("source") or "gb").lower()
+            mode = str(body.get("mode") or "internal").lower()
             game = str(body.get("game") or "wuwa")
             try:
                 ids = [int(x) for x in (body.get("ids") or [])]
@@ -1587,6 +1658,7 @@ def make_handler(ctx: AppContext):
                                    "existing": existing, "no_file": no_file, "failed": len(errs), "errors": errs[:20]})
             queued = existing = no_file = 0
             errs = []
+            task_ids = []
             for mid in ids:
                 d = ctx.store.get_mod(mid)
                 if not d:
@@ -1600,14 +1672,24 @@ def make_handler(ctx: AppContext):
                     no_file += 1; continue
                 f = cand[0]
                 try:
-                    did, ex = ctx.downloads.start(f["url"], f.get("name") or d.get("name") or "download",
-                                                  int(f.get("size") or 0), mid)
-                    if ex: existing += 1
-                    else: queued += 1
+                    if mode in ("idm", "gopeed"):
+                        pushed = self._push_external_download(f["url"], f.get("name") or d.get("name") or "download", mode)
+                        if not pushed.get("ok"):
+                            errs.append(f"{mid}: {str(pushed.get('message') or '推送失败')[:80]}")
+                            continue
+                        queued += 1
+                        if pushed.get("task_id"):
+                            task_ids.append(str(pushed["task_id"]))
+                    else:
+                        did, ex = ctx.downloads.start(f["url"], f.get("name") or d.get("name") or "download",
+                                                      int(f.get("size") or 0), mid)
+                        if ex: existing += 1
+                        else: queued += 1
                 except Exception as e:  # noqa: BLE001
                     errs.append(f"{mid}: {str(e)[:60]}")
-            return self._json({"ok": True, "source": src, "requested": len(ids), "queued": queued,
-                               "existing": existing, "no_file": no_file, "failed": len(errs), "errors": errs[:20]})
+            return self._json({"ok": True, "source": src, "mode": mode, "requested": len(ids), "queued": queued,
+                               "existing": existing, "no_file": no_file, "failed": len(errs), "errors": errs[:20],
+                               "task_ids": task_ids})
 
         def _nexus_download(self, qs: dict):
             mid = self._g(qs, "mod_id")
