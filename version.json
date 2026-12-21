@@ -1,7 +1,7 @@
 {
- "version": "1.52.91",
- "notes": "v1.52.91：退出应用时自动清理临时浏览器 profile。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.91/MODXZ-Setup-1.52.91.exe",
- "sha256": "2a3c3667f86ce9474c20308385605ec99090b65a012d88608553cad7353fbbe6",
- "size": 39888453
+ "version": "1.52.93",
+ "notes": "v1.52.93：修复窗口监听反复弹出终端窗口；窗口关闭时自动退出并清理临时 profile。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.93/MODXZ-Setup-1.52.93.exe",
+ "sha256": "20b36f1e3bc6da06da2da11d6bdde2826fb2a6ff4ea22fd66d3a95e0104d6283",
+ "size": 39888789
 }

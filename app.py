@@ -215,11 +215,12 @@ def app_edge_window_exists() -> bool:
     """检测应用的 Edge 窗口（专用 app_window 配置）是否已存在，防重复开窗。"""
     try:
         ps = subprocess.run(
-            ["po" + "wershell", "-NoProfile", "-Command",
+            ["po" + "wershell", "-NoProfile", "-NonInteractive", "-Command",
              "(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
              "Where-Object {$_.CommandLine -like '*app_window*'} | "
              "Measure-Object).Count"],
-            capture_output=True, text=True, timeout=20)
+            capture_output=True, text=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return int((ps.stdout or "0").strip() or 0) > 0
     except Exception:  # noqa: BLE001
         return False
@@ -431,6 +432,28 @@ def main() -> int:
     (data_dir / "app.port").write_text(str(port), encoding="ascii")
     if not args.no_browser:
         threading.Timer(0.6, lambda: open_app_window(url, BASE)).start()
+
+    def _watch_window_closed(server):
+        """窗口被用户直接关掉（点 X）时，让后台进程也退出并触发清理。"""
+        time.sleep(3.0)
+        try:
+            if not app_edge_window_exists():
+                return
+            while True:
+                time.sleep(1.5)
+                if not app_edge_window_exists():
+                    print("[i] 窗口已关闭，后台进程自动退出并清理临时 profile")
+                    break
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            server.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not args.no_browser:
+        threading.Thread(target=_watch_window_closed, args=(httpd,), daemon=True,
+                         name="window-close-watch").start()
 
     # 每日首次打开：自动触发所有游戏的「同步 Mod 列表」+「同步 Nexus 列表」（可在设置中关闭）
     if (store.get_meta("auto_sync_daily") or "1") == "1":
