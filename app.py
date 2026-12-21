@@ -12,9 +12,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -223,6 +225,34 @@ def app_edge_window_exists() -> bool:
         return False
 
 
+def cleanup_temp_profiles() -> None:
+    """退出时清理本项目测试脚本遗留的临时浏览器 profile。
+
+    只清理 %TEMP% 下本项目已知前缀的目录（edgecdp_/edgeshot_/tmp/ab_/bench_/mcmx/real_dl_/au_）
+    且目录内存在浏览器 profile 特征（Local State / Autofill / Default），
+    避免误删用户自己的浏览器配置。
+    """
+    try:
+        tmp = Path(tempfile.gettempdir())
+        prefixes = ("edgecdp_", "edgeshot_", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
+        markers = ("Local State", "Autofill", "Default")
+        removed = 0
+        for p in tmp.iterdir():
+            try:
+                if not p.is_dir() or not p.name.startswith(prefixes):
+                    continue
+                if not any((p / m).exists() for m in markers):
+                    continue
+                shutil.rmtree(p, ignore_errors=True)
+                removed += 1
+            except Exception:  # noqa: BLE001
+                pass
+        if removed:
+            print(f"[i] 退出清理：已删除 {removed} 个临时浏览器 profile")
+    except Exception as e:  # noqa: BLE001
+        print(f"[i] 退出清理跳过：{e}")
+
+
 def open_app_window(url: str, base: Path) -> bool:
     """优先用 Edge 的 --app 模式打开无地址栏窗口，观感等同桌面应用。
 
@@ -429,6 +459,7 @@ def main() -> int:
             (data_dir / "app.port").unlink(missing_ok=True)
         except OSError:
             pass
+        cleanup_temp_profiles()
     return 0
 
 

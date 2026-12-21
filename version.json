@@ -1,7 +1,7 @@
 {
- "version": "1.52.90",
- "notes": "v1.52.90：筛选条件按游戏与数据源记忆；下载方式弹窗（内置/IDM/Gopeed）；弹外链不再最小化主程序；筛选显示与状态同步修复。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.90/MODXZ-Setup-1.52.90.exe",
- "sha256": "cc2f3d349be85554a51f411d580eeee5932712c975a0bb0be28cffdb2c34e7ed",
- "size": 39885873
+ "version": "1.52.91",
+ "notes": "v1.52.91：退出应用时自动清理临时浏览器 profile。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.91/MODXZ-Setup-1.52.91.exe",
+ "sha256": "2a3c3667f86ce9474c20308385605ec99090b65a012d88608553cad7353fbbe6",
+ "size": 39888453
 }

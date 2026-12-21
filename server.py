@@ -47,15 +47,41 @@ def _close_edge_app_window() -> None:
         pass
 
 
+def _cleanup_temp_profiles() -> None:
+    """退出时清理本项目测试脚本遗留的临时浏览器 profile（按前缀 + 特征识别）。"""
+    try:
+        import tempfile, shutil
+        from pathlib import Path
+        tmp = Path(tempfile.gettempdir())
+        prefixes = ("edgecdp_", "edgeshot_", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
+        markers = ("Local State", "Autofill", "Default")
+        removed = 0
+        for p in tmp.iterdir():
+            try:
+                if not p.is_dir() or not p.name.startswith(prefixes):
+                    continue
+                if not any((p / m).exists() for m in markers):
+                    continue
+                shutil.rmtree(p, ignore_errors=True)
+                removed += 1
+            except Exception:  # noqa: BLE001
+                pass
+        if removed:
+            print(f"[i] 退出清理：已删除 {removed} 个临时浏览器 profile")
+    except Exception as e:  # noqa: BLE001
+        print(f"[i] 退出清理跳过：{e}")
+
+
 def _shutdown_after_reply() -> None:
     """先让 /api/shutdown 的响应发完，再关窗口并退出进程。"""
     try:
         _close_edge_app_window()
     finally:
+        _cleanup_temp_profiles()
         os._exit(0)
 
 
-APP_VERSION = "1.52.90"
+APP_VERSION = "1.52.91"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
