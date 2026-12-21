@@ -1,0 +1,3165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MODXZ</title>
+<link rel="preconnect" href="https://images.gamebanana.com" crossorigin>
+<link rel="preconnect" href="https://staticdelivery.nexusmods.com" crossorigin>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#121722; --panel2:#161c29; --line:#232c3f;
+    --text:#e8ecf4; --muted:#8b96ab; --dim:#66708a;
+    --accent:#40d0c2; --accent2:#5b8cff; --warn:#ffb454; --danger:#ff5f6d; --ok:#3ecf8e;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 20% -10%, #14202e 0%, var(--bg) 55%) fixed, var(--bg);
+    color:var(--text);
+    font:14px/1.55 system-ui, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  .wrap{max-width:1360px;margin:0 auto;padding:20px 20px 40px}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .dim{color:var(--muted);font-size:12px}
+  .hidden{display:none !important}
+
+  /* ---------- 头部 ---------- */
+  header{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:16px}
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#40d0c2,#5b8cff);
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;color:#0b0e14}
+  h1{font-size:18px;margin:0}
+  .sub{color:var(--muted);font-size:12px}
+  .stats{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .chip{background:var(--panel);border:1px solid var(--line);border-radius:999px;
+    padding:5px 12px;font-size:12px;color:var(--muted)}
+  .chip b{color:var(--text);font-weight:600;margin-left:4px}
+
+  /* ---------- 卡片与工具栏 ---------- */
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:12px 14px;margin-bottom:14px}
+  .toolbar .row1{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .spacer{flex:1}
+  .btn{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;
+    padding:7px 14px;font-size:13px;cursor:pointer;transition:.15s;white-space:nowrap}
+  .btnrow{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+  .btn:hover{border-color:#37435e;background:#1a2233}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.primary{background:linear-gradient(135deg,#2a6bff33,#2a6bff22);border-color:#2a6bff66;color:#9db9ff}
+  .btn.primary:hover{border-color:#2a6bff}
+  .btn.accent{background:linear-gradient(135deg,#40d0c233,#40d0c222);border-color:#40d0c266;color:#7ee8dd}
+  .btn.accent:hover{border-color:#40d0c2}
+  .btn.blue{background:linear-gradient(135deg,#5b8cff33,#5b8cff22);border-color:#5b8cff66;color:#a9bfff}
+  .btn.blue:hover{border-color:#5b8cff}
+  .btn.gold{background:linear-gradient(135deg,#ffb45433,#ffb45422);border-color:#ffb45466;color:#ffd9a0}
+  .btn.gold:hover{border-color:#ffb454}
+  .btn.danger{background:#ff5f6d22;border-color:#ff5f6d66;color:#ff98a1}
+  .btn.danger:hover{border-color:#ff5f6d}
+  .btn.xs{padding:3px 9px;font-size:12px;border-radius:6px}
+  .btn.ghost{background:transparent}
+  a.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+
+  /* ---------- 下拉菜单 ---------- */
+  .dd{position:relative}
+  .dd-panel{position:absolute;top:calc(100% + 6px);left:0;z-index:50;width:340px;
+    background:#151b28;border:1px solid var(--line);border-radius:10px;padding:12px;
+    box-shadow:0 14px 40px #000a;display:none}
+  .dd.open .dd-panel{display:block}
+  .dd-title{font-size:12px;color:var(--dim);margin:2px 0 8px;letter-spacing:.04em}
+  .dd-panel label{display:block;padding:4px 0;font-size:13px;cursor:pointer}
+  .dd-panel label input[type=radio],.dd-panel label input[type=checkbox]{accent-color:var(--accent);margin-right:6px}
+  .dd-panel hr{border:none;border-top:1px solid var(--line);margin:8px 0}
+  .dd-note{color:var(--warn);font-size:12px;margin:8px 0}
+  .w100{width:100%;margin-top:6px;text-align:center}
+  .inp-num{width:70px;background:var(--panel2);color:var(--text);border:1px solid var(--line);
+    border-radius:6px;padding:3px 6px}
+  .chk{display:inline-block !important;margin-left:10px}
+  .menu-item{display:block;width:100%;text-align:left;background:transparent;border:none;color:var(--text);
+    font-size:13px;padding:6px 8px;border-radius:6px;cursor:pointer}
+  .menu-item:hover{background:#1c2434}
+
+  /* ---------- 进度 ---------- */
+  .progress{margin-top:12px}
+  .bar{height:7px;border-radius:6px;background:#1b2333;overflow:hidden}
+  .bar i{display:block;height:100%;width:0%;border-radius:6px;
+    background:linear-gradient(90deg,#40d0c2,#5b8cff);transition:width .4s}
+  .ptext{margin-top:6px;font-size:12px;color:var(--muted)}
+
+  /* ---------- 筛选 ---------- */
+  .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .filters input[type=text],.filters select{background:var(--panel2);border:1px solid var(--line);
+    color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px;outline:none}
+  .filters input[type=text]{flex:1;min-width:220px}
+  #inpQ{flex:0 0 285px}
+  #selChar{width:291px}
+  #selSort{width:187px}
+  #selRated{width:135px}
+  #selFetched{width:135px}
+  #selFmt{width:135px}
+  #selPerpage{width:99px}
+  #nxQ{flex:0 0 285px}
+  #nxChar{width:291px}
+  #nxSort{width:187px}
+  #nxFiles{width:135px}
+  #nxAdult{width:135px}
+  #nxFmt{width:135px}
+  #mdQ{flex:0 0 285px}
+  #mdChar{width:291px}
+  #mdSort{width:187px}
+  #mdMode{width:135px}
+  #nxPerpage{width:99px}
+  .filters select{cursor:pointer}
+  .filters input:focus,.filters select:focus{border-color:#3a4a6b}
+
+  /* ---------- 表格 ---------- */
+  .selbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;
+    padding-bottom:10px;border-bottom:1px solid var(--line);font-size:13px}
+  .tablewrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  table.mt{table-layout:fixed}
+  table.mt td{overflow:hidden}
+  thead th{position:sticky;top:0;background:var(--panel);color:var(--muted);font-weight:500;
+    text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:5}
+  tbody td{padding:7px 8px;border-bottom:1px solid #1a2130;vertical-align:middle}
+  tbody tr:hover{background:#151c2a}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;color:#c6cede;white-space:nowrap}
+  .thumb{width:110px}
+  .thumb img{width:100px;height:60px;object-fit:cover;border-radius:6px;display:block;
+    background:#0e131d;cursor:zoom-in}
+  .thumb img.blurred{filter:blur(12px)}
+  .thumb .ph{width:100px;height:60px;border-radius:6px;background:#1a2233;display:flex;
+    align-items:center;justify-content:center;color:var(--dim);font-size:11px}
+  .badge{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:5px;
+    padding:0 6px;margin-left:6px;color:var(--muted);vertical-align:1px;white-space:nowrap}
+  .namerow{display:flex;align-items:center;gap:6px;min-width:0}
+  .namerow>a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .namerow .badge{flex:none;margin-left:0}
+  .badge.warn{border-color:#ffb45466;color:var(--warn)}
+  .badge.ok{border-color:#3ecf8e66;color:var(--ok)}
+  .badge.bad{border-color:#ff5f6d66;color:var(--danger)}
+  tr.exp>td{background:#101722;padding:0}
+  .files{padding:12px 14px}
+  .files h4{margin:0 0 8px;font-size:13px;color:var(--muted);font-weight:500}
+  table.ft{font-size:12.5px;table-layout:fixed;width:100%}
+  table.ft th{padding:6px 8px;text-align:left;border-bottom:1px solid #232c3f;font-weight:600;
+    color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  table.ft td{padding:6px 8px;border-bottom:1px solid #1a2130;overflow:hidden;text-overflow:ellipsis}
+  table.ft th.num,table.ft td.num{text-align:right}
+  table.ft td .btnrow{flex-wrap:wrap;justify-content:flex-end;gap:6px}
+  table.ft td .btn.xs{min-width:46px;justify-content:center}
+  .empty{padding:60px 20px;text-align:center;color:var(--muted)}
+  .empty .big{font-size:15px;color:var(--text);margin-bottom:8px}
+  .pager{display:flex;gap:10px;align-items:center;justify-content:center;padding-top:12px;font-size:13px}
+  .pager button{background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:7px;padding:5px 12px;cursor:pointer}
+  .pager button:disabled{opacity:.4;cursor:not-allowed}
+  .pager input{width:64px;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:7px;padding:5px 8px;text-align:center}
+
+  /* ---------- 顶部标签页与任务卡片 ---------- */
+  .tabbar{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+  .tab{background:var(--panel);border:1px solid var(--line);color:var(--muted);
+    border-radius:10px;padding:8px 16px;font-size:13.5px;cursor:pointer;transition:.15s}
+  .tab:hover{color:var(--text);border-color:#37435e}
+  .tab.active{background:#16202e;border-color:#40d0c288;color:var(--text)}
+  .tab .cnt{color:var(--dim);font-size:12px;margin-left:6px}
+  .keybox{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .keybox input{flex:1;min-width:260px;background:var(--panel2);border:1px solid var(--line);
+    color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px;outline:none}
+  .keybox input:focus{border-color:#3a4a6b}
+  .statusline{font-size:12px;color:var(--muted);display:flex;gap:16px;flex-wrap:wrap;margin-top:10px}
+  .nxdl{display:inline-block;margin-left:6px}
+
+  /* ---------- 简介与翻译 ---------- */
+  .descbox{background:#0f1520;border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+  .deschead{display:flex;gap:8px;align-items:center;cursor:pointer;user-select:none}
+  .deschead:hover b{color:var(--accent)}
+  .deschead .btn{white-space:nowrap}
+  .mirrorbox{margin-top:8px;border:1px dashed var(--line);border-radius:8px;padding:8px 10px}
+  .mirrorrow{display:flex;gap:6px;align-items:center;margin:3px 0}
+  .mtag{background:linear-gradient(135deg,#5b8cff33,#5b8cff22);border:1px solid #5b8cff66;color:#a9bfff;
+    border-radius:6px;padding:1px 8px;font-size:11px;white-space:nowrap}
+  .dlitem{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+  .dlbar{height:6px;background:#0e131d;border-radius:4px;overflow:hidden;margin:4px 0}
+  .dlbar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+  .descprev{margin:0 0 10px}
+  .descprev img{display:block;margin:0 auto;max-width:100%;max-height:460px;width:auto;height:auto;
+    border-radius:8px;cursor:zoom-in;background:#0e131d}
+  .desctext{white-space:pre-wrap;font-size:12.5px;line-height:1.7;color:#c9d2e3;max-height:280px;overflow:auto}
+  .desctext.zh{color:#e4ecfb;border-top:1px dashed var(--line);margin-top:8px;padding-top:8px}
+
+  /* ---------- 更新提醒横幅 ---------- */
+  .updatebar{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:120;
+    background:#1b2434;border:1px solid #40d0c288;border-radius:999px;padding:8px 16px;font-size:13px;
+    box-shadow:0 10px 30px #000a;display:flex;gap:10px;align-items:center}
+
+  /* ---------- 放大看图 ---------- */
+  #imgModal{align-items:center;overscroll-behavior:contain}
+  .imgbox{max-width:94vw;max-height:92vh;display:flex;flex-direction:column;align-items:center;gap:8px}
+  #imgModalImg{max-width:94vw;max-height:82vh;border-radius:8px;box-shadow:0 20px 60px #000c;
+    background:#0e131d;cursor:zoom-out}
+  #imgModalImg.blurred{filter:blur(28px);cursor:zoom-in}
+  .imgcap{color:#cfd6e4;font-size:13px;text-shadow:0 1px 4px #000;text-align:center;max-width:90vw}
+
+  /* ---------- 设置弹窗 ---------- */
+  .modal{position:fixed;inset:0;background:#000a;z-index:90;display:flex;align-items:center;
+    justify-content:center;padding:24px}
+  .modal-card{background:#151b28;border:1px solid var(--line);border-radius:12px;padding:18px 20px;
+    width:min(600px,94vw);max-height:86vh;overflow:auto;box-shadow:0 20px 60px #000c}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+  .modal-head b{font-size:15px}
+  .sec-title{font-size:12px;color:var(--dim);margin:16px 0 8px;letter-spacing:.06em}
+
+  /* ---------- 其它 ---------- */
+  footer{color:var(--dim);font-size:12px;line-height:1.9;margin-top:6px}
+  footer b{color:var(--muted);font-weight:500}
+  .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99;
+    background:#182130;border:1px solid #2e3c56;color:var(--text);border-radius:10px;
+    padding:10px 18px;font-size:13px;box-shadow:0 12px 40px #000b;max-width:80vw}
+  .toast.ok{border-color:#3ecf8e66}
+  .toast.err{border-color:#ff5f6d66}
+  .ok-t{color:var(--ok)} .bad-t{color:var(--danger)} .warn-t{color:var(--warn)}
+  .gamerow{display:flex;gap:8px;margin:10px 0 2px}
+  .gtab{border:1px solid #2a3a52;background:#141c28;color:#9fb2c8;border-radius:8px;
+        padding:6px 16px;cursor:pointer;font-size:13px}
+  .gtab.active{background:linear-gradient(135deg,#2f6fed,#40d0c2);color:#0b1220;font-weight:600;border-color:transparent}
+
+  /* ================= 2026-12 UI 美化：紫黑玻璃主题 ================= */
+  :root{
+    --bg:#080a18; --panel:#12132a; --panel2:#1a1c3a; --line:#2c2e58;
+    --text:#eef0ff; --muted:#9aa0cc; --dim:#6e73a6;
+    --accent:#8b7cff; --accent2:#22d3ee; --warn:#ffb454; --danger:#ff5f6d; --ok:#3ecf8e;
+    --radius:16px;
+  }
+  body{
+    background:
+      radial-gradient(900px 500px at 12% -8%, #3b1e7a55 0%, transparent 60%),
+      radial-gradient(900px 500px at 92% 0%, #164e6b55 0%, transparent 55%),
+      radial-gradient(1200px 800px at 50% 110%, #1e145066 0%, transparent 60%),
+      var(--bg) !important;
+    color:var(--text);
+  }
+  .wrap{max-width:1420px;padding:18px 22px 46px}
+  .card{background:rgba(20,19,46,.72);border:1px solid rgba(120,110,220,.22);
+        border-radius:18px;box-shadow:0 10px 40px #0006}
+  /* backdrop-filter 会给 .card 建 stacking context，后面的卡片会盖住下拉菜单 → 去掉；含已打开菜单的卡片提到最前 */
+  .card:has(.dd.open){position:relative;z-index:60}
+  header{gap:16px}
+  .brand .logo{width:46px;height:46px;border-radius:14px;font-size:20px;
+    background:linear-gradient(135deg,#8b7cff,#22d3ee);box-shadow:0 0 24px #8b7cff55}
+  h1{font-size:22px;letter-spacing:.5px;
+     background:linear-gradient(90deg,#e7e2ff,#8b7cff 55%,#22d3ee);
+     -webkit-background-clip:text;background-clip:text;color:transparent;font-weight:800}
+  .sub{color:#8d92c4}
+  .chip{background:rgba(139,124,255,.10);border:1px solid rgba(139,124,255,.28);border-radius:999px;padding:6px 14px}
+  .chip b{color:#dcd6ff}
+  .btn{border-radius:11px;border-color:#363a6b;background:#1c1e40}
+  .btn:hover{border-color:#7a6cff;background:#242752}
+  .btn.primary{background:linear-gradient(135deg,#8b7cff,#5b6cff);border:0;color:#fff;font-weight:600;box-shadow:0 4px 16px #6a5cff55}
+  .btn.accent{background:linear-gradient(135deg,#22d3ee33,#8b7cff33);border-color:#22d3ee66;color:#9feefc}
+  .btn.blue{background:#5b8cff2b;border-color:#5b8cff77;color:#b6c8ff}
+  .btn.gold{background:#ffb45426;border-color:#ffb45466;color:#ffd9a0}
+  .gtab{border-radius:999px;padding:7px 18px;border:1px solid #34365f;background:#15162f;color:#a7abda}
+  .gtab.active{background:linear-gradient(135deg,#8b7cff,#22d3ee);color:#0b0c1c;font-weight:700;box-shadow:0 4px 14px #8b7cff55}
+  .tab{border-radius:999px;padding:7px 16px}
+  .tab.active{background:linear-gradient(135deg,#8b7cff33,#22d3ee22);border-color:#8b7cff88}
+  .mt thead th{background:#171936;color:#a5a9dc;border-bottom:1px solid #2e3060}
+  .mt tbody tr{transition:.12s}
+  .mt tbody tr:hover{background:#1c1e46cc}
+  .badge{border-radius:6px;background:#2a2c55;color:#c3c7f0}
+  .badge.warn{background:#ffb45433;color:#ffd08a}
+  .badge.ok{background:#3ecf8e22;color:#7ee6b4}
+  .badge.bad{background:#ff5f6d22;color:#ff9aa2}
+  .selbar .spacer{flex:1}
+  #btnViewToggle{font-weight:600}
+
+  /* ---------- 卡片网格视图 ---------- */
+  .cardwrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(216px,1fr));gap:14px;padding:8px 2px 4px}
+  .modcard{position:relative;display:flex;flex-direction:column;overflow:hidden;
+    background:linear-gradient(180deg,#1b1a3c 0%,#14122c 100%);
+    border:1px solid #2e2f5c;border-radius:14px;transition:.16s}
+  .modcard:hover{transform:translateY(-3px);border-color:#8b7cffaa;box-shadow:0 14px 34px #000a}
+  .modcard.sel{border-color:#8b7cff;box-shadow:0 0 0 1px #8b7cff,0 10px 30px #0008}
+  .mc-cover{position:relative;aspect-ratio:16/10;background:#0d0d20;overflow:hidden}
+  .mc-cover img{width:100%;height:100%;object-fit:cover;display:block}
+  .mc-cover .ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#5c6094;font-size:13px}
+  .mc-cb{position:absolute;left:8px;top:8px;background:#0a0a1cdd;border-radius:6px;padding:2px 4px;line-height:1}
+  .mc-r18{position:absolute;right:8px;top:8px;background:#ffb454;color:#221a05;font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px}
+  .mc-ver{position:absolute;right:8px;bottom:8px;background:#0b0c1ce0;border:1px solid #4c4f8a;color:#c9cdfa;font-size:11px;border-radius:6px;padding:1px 7px}
+  .mc-body{padding:10px 12px 11px;display:flex;flex-direction:column;gap:4px}
+  .mc-name{font-weight:600;font-size:13px;line-height:1.35;color:#e8e9ff;text-decoration:none;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.7em}
+  .mc-name:hover{color:#b9b0ff;text-decoration:none}
+  .mc-author{color:#8a8fc0;font-size:12px}
+  .mc-meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:11px}
+  .mc-stats{display:flex;gap:10px;font-size:11.5px;color:#8f94c8}
+  .mc-foot{display:flex;align-items:center;gap:5px;margin-top:2px}
+  .mc-foot .dim{margin-right:auto;font-size:11px}
+
+
+  /* ================= UI v2：侧栏 + 示例风格 ================= */
+  .wrap{display:grid;grid-template-columns:206px minmax(0,1fr);gap:20px;max-width:1560px;align-items:start}
+  .side{position:sticky;top:14px;display:flex;flex-direction:column;gap:14px;min-height:calc(100vh - 40px);
+        background:linear-gradient(180deg,#17163a,#100f24);border:1px solid #2b2c58;border-radius:18px;padding:16px 12px}
+  .side-brand{display:flex;align-items:center;gap:10px;padding:2px 6px 12px;border-bottom:1px solid #2a2c52}
+  .side-brand .logo{width:40px;height:40px;border-radius:12px;font-size:19px}
+  .side-brand b{display:block;font-size:15px;color:#fff}
+  .side-brand span{font-size:10px;letter-spacing:.12em;color:#8b90c9}
+  .side-nav{display:flex;flex-direction:column;gap:6px}
+  .snav{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;color:#a9aede;font-size:13.5px;cursor:pointer}
+  .snav:hover{background:#1f2150;color:#e5e5ff}
+  .snav.active{background:linear-gradient(135deg,#8b7cff,#5b6cff);color:#fff;font-weight:600;box-shadow:0 4px 18px #8b7cff55}
+  .snav i{font-style:normal;font-size:15px;width:20px;text-align:center}
+  .side-foot{margin-top:auto;font-size:11px;color:#777cb0;padding:8px 8px 0;border-top:1px solid #2a2c52}
+  .main{min-width:0}
+  .mh-pill{display:inline-block;background:#22d3ee22;border:1px solid #22d3ee66;color:#7fe7f5;border-radius:999px;
+           padding:2px 10px;font-size:11px;margin-right:8px}
+  @media(max-width:1100px){.wrap{display:block}.side{display:none}}
+
+  /* 白字变紫的修正：链接统一浅蓝，mod 名用白色；h1 不用渐变字 */
+  a{color:#9ad7ff}
+  a:hover{color:#c9ebff}
+  h1{color:#f6f7ff !important;background:none !important;-webkit-text-fill-color:#f6f7ff !important;font-weight:800}
+  .namerow a,.mc-name{color:#f3f4ff !important}
+  .namerow a:hover,.mc-name:hover{color:#b9c8ff !important}
+
+  /* 卡片：示例风格 */
+  .mc-hot{position:absolute;right:8px;top:8px;background:linear-gradient(135deg,#ff6b81,#ff4757);color:#fff;
+          font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px}
+  .mc-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:1px}
+  .mc-tag{font-size:10.5px;padding:1px 7px;border-radius:5px;background:#2a2c55;color:#c3c7f0}
+  .mc-tag.role{background:#5b8cff2b;color:#b6c8ff}
+  .mc-tag.fmt{background:#ffb4542b;color:#ffd08a}
+  .mc-tag.r18{background:#ff5f6d33;color:#ff9aa2}
+  .mc-actions{display:flex;gap:6px;margin-top:3px}
+  .mc-btn{flex:1;border:0;border-radius:9px;padding:7px 0;font-size:12.5px;font-weight:600;cursor:pointer}
+  .mc-btn.main{background:linear-gradient(90deg,#22d3ee,#3ecf8e);color:#06221f}
+  .mc-btn.main:hover{filter:brightness(1.12)}
+  .mc-btn.alt{flex:0 0 54px;background:#ffb454;color:#221a05}
+  .mc-btn.alt:hover{filter:brightness(1.12)}
+
+
+  /* ================= UI v3：纯卡片浏览 ================= */
+  .wrap{grid-template-columns:190px minmax(0,1fr);gap:18px;max-width:1580px;padding:20px 22px 42px}
+  .side{border-radius:16px;background:linear-gradient(180deg,#171831,#101124);padding:14px 10px;min-height:calc(100vh - 48px)}
+  .side-brand{padding:4px 8px 16px}
+  .side-brand .logo{width:38px;height:38px;border-radius:11px}
+  .snav{border-radius:10px;padding:11px 12px;font-size:13px}
+  .snav.active{box-shadow:0 6px 18px #7162ff44}
+  .side-foot{line-height:1.8;color:#6f76a8}
+  .main>header{padding:2px 4px 16px;margin-bottom:14px;border-bottom:1px solid #26294b;gap:12px}
+  .main>header h1{font-size:24px;letter-spacing:.02em}
+  .main>header .sub{display:flex;align-items:center;gap:8px;margin-top:6px;color:#7f86b3}
+  .main>header .stats{gap:6px}
+  .chip{padding:5px 11px;background:#15172e;border-color:#2b2e55;color:#8d95c3}
+  .chip b{color:#eef0ff}
+  .gamerow{margin:0 0 10px;padding:4px;display:inline-flex;background:#11132a;border:1px solid #292c52;border-radius:12px;gap:4px}
+  .gtab{border:0;background:transparent;border-radius:9px;padding:7px 16px;color:#9299c7}
+  .gtab.active{background:linear-gradient(135deg,#8170ff,#5c9dff);color:#fff;box-shadow:0 4px 12px #7162ff44}
+  .tabbar{margin-bottom:12px;padding:10px 12px;background:#12142a;border:1px solid #282b50;border-radius:14px}
+  .tab{padding:6px 13px;border:0;background:transparent}
+  .tab.active{background:#242746;border-color:#434a7d}
+  .toolbar.card{padding:10px 12px;margin-bottom:12px;border-radius:14px}
+  .toolbar .btn{min-height:34px}
+  .filters.card{padding:10px 12px;margin-bottom:12px;border-radius:14px;gap:8px}
+  .filters input[type=text],.filters select{background:#171932;border-color:#30345f;border-radius:10px;padding:8px 11px}
+  .filters input[type=text]::placeholder{color:#656d9c}
+  .card.list{padding:10px 12px;border-radius:14px}
+  .selbar{margin-bottom:8px;padding-bottom:8px;border-bottom-color:#292c50}
+  .cardwrap{grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:14px;padding:4px 0 2px}
+  .modcard{border:1px solid #2c2f55;border-radius:15px;background:#15162d;box-shadow:0 6px 20px #0003;overflow:hidden}
+  .modcard:hover{transform:translateY(-3px);border-color:#7168bc;box-shadow:0 14px 30px #0007}
+  .modcard.sel{border-color:#8b7cff;box-shadow:0 0 0 1px #8b7cff66,0 12px 28px #0006}
+  .mc-cover{aspect-ratio:16/9;background:#0d0f21}
+  .mc-cover img{transition:transform .25s ease}
+  .modcard:hover .mc-cover img{transform:scale(1.025)}
+  .mc-body{padding:11px 12px 12px;gap:8px;flex:1 1 auto;min-height:0}
+  .mc-name{font-size:14px;font-weight:650;line-height:1.4;min-height:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block}
+  .mc-tags{min-height:46px;height:46px;overflow:hidden;align-content:flex-start;gap:5px}
+  .mc-tag{font-size:10.5px;padding:2px 7px;border:0;border-radius:5px}
+  .mc-tag.role{background:#292d55;color:#b7c3ff}
+  .mc-tag.fmt{background:#3b3550;color:#e2baff}
+  .mc-tag.r18{background:#4c2c3c;color:#ff9eae}
+  .mc-ver{background:#12152bdd;border-color:#3b416e;color:#d8dcff}
+  .mc-hot{border-radius:5px;background:#ff5c7a;color:#fff;box-shadow:0 2px 8px #ff5c7a55}
+  .mc-actions{display:flex;align-items:center;gap:7px;margin-top:auto}
+  .mc-fav{flex:0 0 34px;height:34px;display:flex;align-items:center;justify-content:center;
+    border:1px solid #353962;border-radius:9px;background:#1b1e3b;color:#8d96cb;cursor:pointer;font-size:18px;line-height:1}
+  .mc-fav input{position:absolute;opacity:0;pointer-events:none}
+  .mc-fav:hover{border-color:#8b7cff;color:#c8c0ff}
+  .modcard.sel .mc-fav{border-color:#ff7192;color:#ff7192;background:#3b2038}
+  .mc-btn{height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:9px;
+    font-size:12.5px;font-weight:650;text-decoration:none;cursor:pointer}
+  .mc-btn.main{background:linear-gradient(100deg,#25cbb5,#46d78e);color:#07271f;box-shadow:0 4px 12px #25cbb522}
+  .mc-btn.alt{flex:0 0 58px;background:#f5a94c;color:#2a1a05}
+  .mod-detail-card{width:min(1080px,94vw);max-height:88vh;background:#14162c;border-color:#343862;border-radius:18px;padding:18px 20px}
+  body.modal-open{overflow:hidden}
+  #modDetailBody{margin-top:10px;max-height:75vh;overflow:auto;overscroll-behavior:contain}
+  #modDetailBody .desctext{overscroll-behavior:contain}
+  #modDetailBody .descbox,#modDetailBody .files{background:#101226;border-color:#2b2f55}
+  #modDetailBody table.ft{font-size:12.5px}
+  @media(max-width:1180px){.cardwrap{grid-template-columns:repeat(auto-fill,minmax(215px,1fr))}.main>header .stats{width:100%;margin-left:0}}
+
+
+  .snav{position:relative}
+  .snav-count{margin-left:auto;min-width:20px;height:20px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;
+    border-radius:999px;background:#26294d;color:#c4c9f2;font-size:11px}
+  .snav.active .snav-count{background:#ffffff2b;color:#fff}
+  .mc-cb{display:flex;align-items:center;justify-content:center;width:25px;height:25px;padding:0;
+    background:#11152ddd;border:1px solid #414a78;border-radius:7px;cursor:pointer}
+  .mc-cb input{width:14px;height:14px;margin:0;accent-color:#8b7cff;cursor:pointer}
+  .mc-fav{border:1px solid #353962;background:#1b1e3b;color:#8d96cb;padding:0;font-family:inherit}
+  .modcard.sel .mc-fav{border-color:#353962;color:#8d96cb;background:#1b1e3b;box-shadow:none}
+  .mc-fav.faved,.modcard.sel .mc-fav.faved{border-color:#ff7192;color:#ff7192;background:#3b2038}
+
+  /* 深色滚动条（跟弹层背景统一） */
+  *{scrollbar-color:#40456f #14162c;scrollbar-width:thin}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:#14162c}
+  ::-webkit-scrollbar-thumb{background:#3c426e;border-radius:8px;border:2px solid #14162c}
+  ::-webkit-scrollbar-thumb:hover{background:#5a62a2}
+  ::-webkit-scrollbar-corner{background:#14162c}
+
+  .snav-quit{margin-top:auto;width:100%;border:0;background:transparent;text-align:left;font-family:inherit;font-size:13px}
+  .snav-quit:hover{background:#2a1c34;color:#ff9aa8}
+  .side-foot{margin-top:4px}
+  /* 设置弹窗滚动条：显式覆盖，和背景同色 */
+  #settingsModal{max-width:none;margin:0}
+  #settingsModal .modal-card{width:100%;max-height:none;overflow:visible;padding:0;background:transparent;border:0;border-radius:0;box-shadow:none}
+  #settingsModal{max-width:980px;margin:0 auto}
+  #settingsModal .settings-grid{display:block}
+  #settingsModal .settings-sec+.settings-sec{margin-top:20px}
+  #settingsModal .settings-col{min-width:0}
+  #settingsModal .settings-col>.sec-title:first-child{margin-top:0}
+  #settingsModal #setThreads{flex:0 1 180px;min-width:120px}
+  #settingsModal #setDlRate{flex:0 1 260px;min-width:120px}
+  #settingsModal #setThreadsSave,#settingsModal #setDlDirSave,#settingsModal #setDlRateSave,#settingsModal #setDlRouteSave,#settingsModal #setDlProxySave,#settingsModal #setUpdateSave{display:none!important}
+  #settingsModal .settings-sec{min-width:0;border-top:1px solid var(--line);padding-top:14px}
+  #settingsModal .settings-sec>.sec-title{margin:0 0 2px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600;color:#cdd6ea;letter-spacing:.02em}
+  #settingsModal .settings-row{display:grid;grid-template-columns:120px minmax(0,1fr);column-gap:16px;align-items:center;margin-top:13px}
+  #settingsModal .settings-label{font-size:12.5px;color:var(--muted);white-space:nowrap}
+  #settingsModal .settings-ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+  #settingsModal .settings-ctl select,#settingsModal .settings-ctl input[type=text],#settingsModal .settings-ctl input[type=number]{min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px;outline:none}
+  #settingsModal .settings-ctl select{flex:0 1 360px}
+  #settingsModal .settings-ctl input[type=text]{flex:1}
+  #settingsModal .settings-ctl input[type=number]{flex:0 0 120px}
+  #settingsModal .settings-help{font-size:11px;color:var(--muted)}
+  #settingsModal .settings-hint{font-size:11px;color:var(--muted);margin-top:4px}
+  #settingsModal .settings-check{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer}
+  #settingsModal .modal-card::-webkit-scrollbar{width:10px}
+  #settingsModal .modal-card::-webkit-scrollbar-track{background:#14162c !important}
+  #settingsModal .modal-card::-webkit-scrollbar-thumb{background:#3c426e !important;border-radius:8px;border:2px solid #14162c}
+  #settingsModal .modal-card::-webkit-scrollbar-thumb:hover{background:#5a62a2 !important}
+  #settingsModal .modal-card::-webkit-scrollbar-button{display:none;width:0;height:0}
+  /* 设置弹窗：下载线路 / 代理地址 的控件也走深色主题 */
+  #settingsModal .row{display:flex;gap:8px;align-items:center;margin-top:8px}
+  #settingsModal .row label{font-size:12px;color:#8d93c4;flex:0 0 60px}
+  #settingsModal .row select,#settingsModal .row input[type=text]{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px;outline:none}
+  #settingsModal .row select{cursor:pointer}
+  #settingsModal .row input[type=text]::placeholder{color:#6e73a6}
+  #settingsModal .row option{background:#1a1c3a;color:#eef0ff}
+  .mc-cover img.blurred{filter:blur(12px)}
+  #cntGb,#cntNx{display:none!important}
+  #dlUrl{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 10px;font-size:13px;outline:none}
+  #dlUrl:focus{border-color:#3a4a6b}
+
+.back-top{position:fixed;right:22px;bottom:24px;width:44px;height:44px;border-radius:50%;border:1px solid #4a5878;background:#1b2334;color:#dbe6ff;display:none;align-items:center;justify-content:center;cursor:pointer;z-index:9999;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+.back-top.show{display:flex}
+.back-top:hover{background:#2f6fed;border-color:#4a90e2}
+.back-top::after{content:attr(data-tip);position:absolute;right:56px;top:50%;transform:translateY(-50%);white-space:nowrap;background:#0f1728;color:#e6eeff;border:1px solid #3b4a64;border-radius:6px;padding:3px 8px;font-size:12px;opacity:0;visibility:hidden;pointer-events:none}
+.back-top:hover::after{opacity:1;visibility:visible}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <aside class="side">
+    <div class="side-brand"><div class="logo">M</div><div><b>MODXZ</b><span>MOD MANAGER</span></div></div>
+    <nav class="side-nav">
+      <a class="snav active" data-snav="market"><i>▦</i>MOD</a>
+      <a class="snav" data-snav="favorites"><i>♡</i>收藏<span class="snav-count" id="favCount">0</span></a>
+      <a class="snav" data-snav="dl"><i>⇩</i>下载管理</a>
+      <a class="snav" data-snav="settings"><i>⚙</i>系统设置</a>
+    </nav>
+    <button id="btnQuit" class="snav snav-quit" title="停止后台服务并退出应用"><i>⏻</i>退出</button>
+    <div class="side-foot">数据源<br>GameBanana · Nexus Mods · 模序 Modulus</div>
+  </aside>
+
+  <main class="main">
+
+  <header>
+    <div class="brand">
+      <div>
+        <h1>MOD</h1>
+        <div class="sub">数据源：GameBanana 公开 API + Nexus Mods 公开接口 + 模序 Modulus</div>
+      </div>
+    </div>
+    <div class="stats" id="statChips"></div>
+  </header>
+
+  <div class="gamerow" id="gameRow">
+    <button class="gtab active" data-game="wuwa">鸣潮</button>
+    <button class="gtab" data-game="nte">异环</button>
+    <button class="gtab" data-game="zzz">绝区零</button>
+    <button class="gtab" data-game="silver">白银之城</button>
+    <button class="gtab" data-game="azur">蓝色星原：旅谣</button>
+  </div>
+
+  <div class="tabbar">
+    <button class="tab active" data-src="gb">GameBanana<span class="cnt" id="cntGb"></span></button>
+    <button class="tab" data-src="nexus">Nexus Mods<span class="cnt" id="cntNx"></span></button>
+    <button class="tab" data-src="modulus">模序 Modulus<span class="cnt" id="cntMd"></span></button>
+  </div>
+
+  <section class="card taskcard hidden" id="taskCard">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <b id="taskLabel" style="font-size:13px">任务</b>
+      <span class="spacer"></span>
+      <button id="btnStop" class="btn danger hidden">停止任务</button>
+    </div>
+    <div id="progress" class="progress">
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="ptext" id="progressText"></div>
+    </div>
+  </section>
+
+  <div id="wrapGb">
+  <section class="card toolbar">
+    <div class="row1">
+      <div class="dd" id="syncMenu">
+        <button id="btnSync" class="btn primary" data-dd>① 同步 Mod 列表 ▾</button>
+        <div class="dd-panel">
+          <div class="dd-title">选择要同步的游戏（可多选）</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px">
+            <label class="chk"><input type="checkbox" class="sync-game" value="wuwa" checked> 鸣潮</label>
+            <label class="chk"><input type="checkbox" class="sync-game" value="zzz" checked> 绝区零</label>
+            <label class="chk"><input type="checkbox" class="sync-game" value="nte" checked> 异环</label>
+            <label class="chk"><input type="checkbox" class="sync-game" value="silver" checked> 白银之城</label>
+            <label class="chk"><input type="checkbox" class="sync-game" value="azur" checked> 蓝色星原：旅谣</label>
+          </div>
+          <button class="btn accent w100" id="btnSyncAll" style="margin-top:8px">同步所选游戏（同时）</button>
+        </div>
+      </div>
+
+      <div class="dd">
+        <button class="btn accent" data-dd>② 抓取下载链接 ▾</button>
+        <div class="dd-panel">
+          <div class="dd-title">选择要抓取的游戏（可多选）</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px">
+            <label class="chk"><input type="checkbox" class="fm-game" value="wuwa" checked> 鸣潮</label>
+            <label class="chk"><input type="checkbox" class="fm-game" value="zzz" checked> 绝区零</label>
+            <label class="chk"><input type="checkbox" class="fm-game" value="nte" checked> 异环</label>
+            <label class="chk"><input type="checkbox" class="fm-game" value="silver" checked> 白银之城</label>
+            <label class="chk"><input type="checkbox" class="fm-game" value="azur" checked> 蓝色星原：旅谣</label>
+          </div>
+          <div style="margin-top:8px">
+            每游戏最多抓取 <input id="fmLimit" class="inp-num" type="number" value="200" min="1">
+            <label class="chk"><input type="checkbox" id="fmNoLimit"> 不限量</label>
+          </div>
+          <label><input type="checkbox" id="fmForce"> 重新抓取（覆盖已有链接）</label>
+          <div class="dd-note" id="fmEst">预计：—</div>
+          <button id="fmStartAll" class="btn accent w100">抓取所选游戏（同时）</button>
+        </div>
+      </div>
+
+      <div class="dd">
+        <button class="btn blue" data-dd>③ 导出 ▾</button>
+        <div class="dd-panel">
+          <div class="dd-title">导出范围 / 格式（文件同时保存到 exports 目录）</div>
+          <button class="menu-item" data-exp="all|csv">全部数据 · CSV（含下载链接，Excel 可直接打开）</button>
+          <button class="menu-item" data-exp="all|json">全部数据 · JSON</button>
+          <button class="menu-item" data-exp="all|txt">全部数据 · TXT（纯链接，可导入下载器）</button>
+          <hr>
+          <button class="menu-item" data-exp="filter|csv">当前筛选结果 · CSV</button>
+          <button class="menu-item" data-exp="filter|txt">当前筛选结果 · TXT</button>
+          <hr>
+          <button class="menu-item" data-exp="ids|csv">已勾选 · CSV</button>
+          <button class="menu-item" data-exp="ids|txt">已勾选 · TXT</button>
+        </div>
+      </div>
+
+
+    </div>
+  </section>
+
+  <div id="updBar" class="hidden" style="margin:8px 0;padding:8px 12px;border:1px solid #4a90e2;border-radius:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:rgba(74,144,226,.1)">
+    <span id="updText" class="dim" style="flex:1;min-width:200px"></span>
+    <button class="btn xs accent" id="updBtn">下载更新</button>
+    <button class="btn xs ghost" id="updClose">忽略</button>
+  </div>
+
+  <input type="file" id="dirPicker" webkitdirectory multiple class="hidden">
+
+  <section class="card filters">
+    <input id="inpQ" type="text" placeholder="搜索：名称 / 作者 / 角色（回车查询）">
+    <select id="selChar"><option value="all">全部角色</option></select>
+    <select id="selSort">
+      <option value="updated_desc">按最近更新</option>
+      <option value="added_desc">按发布时间</option>
+      <option value="likes_desc">按点赞数</option>
+      <option value="views_desc">按浏览量</option>
+      <option value="downloads_desc">按下载量（仅已抓取的）</option>
+      <option value="name_asc">按名称</option>
+    </select>
+    <select id="selRated">
+      <option value="all">内容分级：全部</option>
+      <option value="1">仅敏感分级</option>
+      <option value="0">仅普通</option>
+    </select>
+    <select id="selFetched">
+      <option value="all">链接状态：全部</option>
+      <option value="1">已抓取链接</option>
+      <option value="0">未抓取链接</option>
+    </select>
+    <select id="selFmt">
+      <option value="">格式：全部</option>
+      <option value="pak">格式：pak</option>
+      <option value="3Dmigoto">格式：3Dmigoto（3dm）</option>
+      <option value="UE4SS">格式：UE4SS</option>
+      <option value="none">格式：未标注</option>
+    </select>
+  </section>
+
+  <section class="card list">
+    <div class="selbar">
+      <span id="selInfo" class="dim">未选择</span>
+      <button id="btnSelPage" class="btn xs ghost">全选已加载</button>
+      <button id="btnSelClear" class="btn xs ghost">清空选择</button>
+      <span class="spacer"></span>
+      <button id="btnBatchDl" class="btn xs accent" disabled title="把勾选的 Mod 加入下载队列（每个 Mod 取最新非归档主文件）">批量下载所选</button>
+      <button id="btnCopySel" class="btn xs ghost" disabled>复制所选链接</button>
+      <button id="btnExportSel" class="btn xs ghost" disabled>导出所选 CSV</button>
+    </div>
+    <div id="empty" class="empty hidden"></div>
+    <div id="cardwrap" class="cardwrap"></div>
+    <div class="pager"><span id="pgInfo" class="dim">—</span></div>
+  </section>
+  </div><!-- /wrapGb -->
+
+  <div id="wrapNexus" class="hidden">
+
+    <section class="card hidden" id="nxInfoCard">
+      <b style="font-size:13.5px">Nexus Mods 接入</b>
+      <div class="statusline" id="nxStatus">—</div>
+      <div id="nxInboxWrap" class="hidden" style="margin-top:10px">
+        <div class="dim">nxm 下载收件箱（在 Nexus 网页点「Mod manager download」后，直链会自动出现在这里并复制到剪贴板；可直接粘贴进 IDM 等下载器，或让 IDM 从剪贴板自动添加）</div>
+        <div id="nxInboxList" style="margin-top:6px"></div>
+      </div>
+    </section>
+
+    <section class="card toolbar">
+      <div class="row1">
+        <div class="dd" id="nxSyncMenu">
+          <button id="nxSync" class="btn primary" data-dd>① 同步 Nexus 列表 ▾</button>
+          <div class="dd-panel">
+            <div class="dd-title">选择要同步的游戏（可多选）</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px">
+              <label class="chk"><input type="checkbox" class="nx-sync-game" value="wuwa" checked> 鸣潮</label>
+              <label class="chk"><input type="checkbox" class="nx-sync-game" value="zzz" checked> 绝区零</label>
+              <label class="chk"><input type="checkbox" class="nx-sync-game" value="nte" checked> 异环</label>
+              <label class="chk"><input type="checkbox" class="nx-sync-game" value="silver" checked> 白银之城</label>
+            </div>
+            <button class="btn accent w100" id="nxSyncAll" style="margin-top:8px">同步所选游戏（同时）</button>
+          </div>
+        </div>
+        <div class="dd">
+          <button class="btn accent" data-dd>② 抓取文件信息 ▾</button>
+          <div class="dd-panel">
+            <div class="dd-title">选择要抓取的游戏（可多选）</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px">
+              <label class="chk"><input type="checkbox" class="nx-fetch-game" value="wuwa" checked> 鸣潮</label>
+              <label class="chk"><input type="checkbox" class="nx-fetch-game" value="zzz" checked> 绝区零</label>
+              <label class="chk"><input type="checkbox" class="nx-fetch-game" value="nte" checked> 异环</label>
+              <label class="chk"><input type="checkbox" class="nx-fetch-game" value="silver" checked> 白银之城</label>
+            </div>
+            <label><input type="checkbox" id="nxForce"> 重新抓取（覆盖已有）</label>
+            <div class="dd-note" id="nxEst">预计：—</div>
+            <button id="nxStartAll" class="btn accent w100">抓取所选游戏（同时）</button>
+          </div>
+        </div>
+        <div class="dd">
+          <button class="btn" data-dd>③ 导出 ▾</button>
+          <div class="dd-panel">
+            <div class="dd-title">导出范围 / 格式（文件同时保存到 exports 目录）</div>
+            <button class="menu-item" data-nexp="all|csv">全部数据 · CSV（含文件页链接）</button>
+            <button class="menu-item" data-nexp="all|json">全部数据 · JSON</button>
+            <button class="menu-item" data-nexp="all|txt">全部数据 · TXT（文件页链接）</button>
+            <hr>
+            <button class="menu-item" data-nexp="filter|csv">当前筛选结果 · CSV</button>
+            <button class="menu-item" data-nexp="filter|txt">当前筛选结果 · TXT</button>
+            <hr>
+            <button class="menu-item" data-nexp="ids|csv">已勾选 · CSV</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card filters">
+      <input id="nxQ" type="text" placeholder="搜索：名称 / 作者 / 简介（回车查询）">
+      <select id="nxChar"><option value="all">角色：全部</option></select>
+      <select id="nxSort">
+        <option value="updated_desc">按最近更新</option>
+        <option value="created_desc">按发布时间</option>
+        <option value="downloads_desc">按下载量</option>
+        <option value="endorsements_desc">按认可数</option>
+        <option value="name_asc">按名称</option>
+      </select>
+      <select id="nxAdult">
+        <option value="all">内容分级：全部</option>
+        <option value="1">仅敏感分级</option>
+        <option value="0">仅普通</option>
+      </select>
+      <select id="nxFiles">
+        <option value="all">链接状态：全部</option>
+        <option value="1">已抓取链接</option>
+        <option value="0">未抓取链接</option>
+      </select>
+      <select id="nxFmt" style="display:none">
+        <option value="">格式：全部</option>
+        <option value="pak">格式：pak</option>
+        <option value="3Dmigoto">格式：3Dmigoto（3dm）</option>
+        <option value="UE4SS">格式：UE4SS</option>
+        <option value="none">格式：未标注</option>
+      </select>
+    </section>
+
+    <section class="card list">
+      <div class="selbar">
+        <span id="nxSelInfo" class="dim">未选择</span>
+        <button id="nxSelPage" class="btn xs ghost">全选已加载</button>
+        <button id="nxSelClear" class="btn xs ghost">清空选择</button>
+        <span class="spacer"></span>
+        <button id="nxBatchDl" class="btn xs accent" disabled title="把勾选的 Nexus Mod 加入下载队列（需 Premium API Key）">批量下载所选</button>
+        <button id="nxCopySel" class="btn xs ghost" disabled>复制所选文件页链接</button>
+        <button id="nxExportSel" class="btn xs ghost" disabled>导出所选 CSV</button>
+      </div>
+      <div id="nxCardwrap" class="cardwrap"></div>
+      <div id="nxEmpty" class="empty hidden"></div>
+      <div class="pager"><span id="nxPgInfo" class="dim">—</span></div>
+    </section>
+  </div><!-- /wrapNexus -->
+
+  <div id="wrapModulus" class="hidden">
+    <section class="card toolbar">
+      <div class="row1">
+        <div class="dd" id="mdSyncMenu">
+          <button id="mdSyncBtn" class="btn primary" data-dd>① 同步模序 Mod 列表 ▾</button>
+          <div class="dd-panel">
+            <div class="dd-title">选择要同步的游戏（可多选）</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px">
+              <label class="chk"><input type="checkbox" class="md-sync-game" value="wuwa" checked> 鸣潮</label>
+              <label class="chk"><input type="checkbox" class="md-sync-game" value="zzz" checked> 绝区零</label>
+              <label class="chk"><input type="checkbox" class="md-sync-game" value="nte" checked> 异环</label>
+              <label class="chk"><input type="checkbox" class="md-sync-game" value="silver" checked> 白银之城</label>
+              <label class="chk"><input type="checkbox" class="md-sync-game" value="azur" checked> 蓝色星原：旅谣</label>
+            </div>
+            <button class="btn accent w100" id="mdSyncAll" style="margin-top:8px">同步所选游戏（同时）</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="card filters">
+      <input id="mdQ" type="text" placeholder="搜索：名称 / 作者 / 角色 / 简介（回车查询）">
+      <select id="mdChar"><option value="all">全部角色</option></select>
+      <select id="mdSort">
+        <option value="updated_desc">按最近更新</option>
+        <option value="created_desc">按发布时间</option>
+        <option value="downloads_desc">按下载量</option>
+        <option value="name_asc">按名称</option>
+      </select>
+      <select id="mdMode">
+        <option value="all">格式：全部</option>
+        <option value="d3d">格式：3Dmigoto（3dm）</option>
+        <option value="pak">格式：pak</option>
+      </select>
+    </section>
+    <section class="card list">
+      <div class="selbar"><span id="mdInfo" class="dim">—</span></div>
+      <div id="mdCardwrap" class="cardwrap"></div>
+      <div id="mdEmpty" class="empty hidden"></div>
+      <div class="pager"><span id="mdPgInfo" class="dim">—</span></div>
+    </section>
+  </div><!-- /wrapModulus -->
+
+    <div id="dlPage" class="hidden">
+    <div class="card" style="padding:18px 20px">
+      <div class="modal-head">
+        <b style="font-size:15px">下载管理</b>
+        <button class="btn xs ghost" id="dlClose">← 返回</button>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap">
+        <button class="btn xs ghost" id="dlOpenDir">打开下载文件夹</button>
+        <button class="btn xs ghost" id="dlClear">清空已完成记录</button>
+        <span class="dim">文件保存到设置里的「下载目录」（默认为应用目录下 downloads）</span>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;margin:8px 0">
+        <input id="dlUrl" placeholder="粘贴任意下载链接（http/https，任意网站的文件）" style="flex:1">
+        <button class="btn xs" id="dlAdd">下载</button>
+      </div>
+      <div id="dlList" class="dim">暂无下载任务——在 Mod 详情的文件列表里点「下载」，或在上方粘贴任意链接。</div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="hidden">
+    <div class="modal-card">
+      <div class="modal-head" style="justify-content:space-between;align-items:center">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span id="setVersion" class="dim" style="font-size:12px">版本：—</span>
+          <button class="btn xs ghost" id="btnCheckVersion" title="检查是否有新版本">检查版本</button>
+          <span id="setVersionStatus" class="dim" style="font-size:11px"></span>
+        </div>
+        <button class="btn xs ghost" id="settingsClose">← 返回</button>
+      </div>
+  
+      <div class="settings-grid">
+      <section class="settings-sec">
+        <div class="sec-title">请求与显示</div>
+        <div class="settings-row">
+          <label class="settings-label" for="selInterval">请求间隔</label>
+          <div class="settings-ctl">
+            <select id="selInterval">
+              <option value="0.5">0.5 秒（快，有被限流风险）</option>
+              <option value="1.0" selected>1.0 秒（推荐）</option>
+              <option value="1.5">1.5 秒</option>
+              <option value="2.0">2.0 秒（保守）</option>
+              <option value="3.0">3.0 秒</option>
+            </select>
+            <span class="settings-help">每次请求的等待时间</span>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label">显示</span>
+          <div class="settings-ctl">
+            <label class="settings-check" title="开启后，敏感分级 Mod 的预览图将默认模糊，点击单张可临时看清">
+              <input type="checkbox" id="chkBlur" style="accent-color:var(--accent)"> 模糊敏感预览图
+            </label>
+            <label class="settings-check" title="每天第一次打开应用时，自动触发一次「同步 Mod 列表」">
+              <input type="checkbox" id="chkAutoSync" style="accent-color:var(--accent)"> 每日自动同步
+            </label>
+          </div>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="setThreads">抓取并发线程数</label>
+          <div class="settings-ctl">
+            <input id="setThreads" type="number" min="0" max="10" value="0">
+            <button id="setThreadsSave" class="btn">保存</button>
+            <span class="settings-help">0 = 自动探测最优，1-10 = 手动固定</span>
+          </div>
+        </div>
+        <div class="settings-hint" id="setThreadsHint"></div>
+      </section>
+
+      <section class="settings-sec">
+        <div class="sec-title">下载与线路</div>
+        <div class="settings-row">
+          <label class="settings-label" for="setDlDir">下载目录</label>
+          <div class="settings-ctl">
+            <input id="setDlDir" type="text" placeholder="例如 D:\\MCMOD\\downloads">
+            <button id="btnBrowseDlDir" class="btn ghost">选择路径</button>
+            <button id="setDlDirSave" class="btn">保存</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="setDlRate">下载限速</label>
+          <div class="settings-ctl">
+            <input id="setDlRate" type="number" min="0" step="100" placeholder="0">
+            <span class="settings-help">KB/s，0 或留空 = 不限速；多任务共享此上限</span>
+            <button id="setDlRateSave" class="btn">保存</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="setDlRoute">下载线路</label>
+          <div class="settings-ctl">
+            <select id="setDlRoute">
+              <option value="auto">自动（实测直连/代理，谁快用谁）</option>
+              <option value="direct">只用直连</option>
+              <option value="proxy">只用系统代理</option>
+            </select>
+            <button class="btn xs" id="setDlRouteSave">保存</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="setDlMax">同时下载数量</label>
+          <div class="settings-ctl">
+            <select id="setDlMax">
+              <option value="1">1 个</option>
+              <option value="2">2 个</option>
+              <option value="3" selected>3 个（推荐）</option>
+              <option value="5">5 个</option>
+              <option value="10">10 个</option>
+              <option value="0">不限</option>
+            </select>
+            <span class="settings-help">最多同时进行的下载任务数（0 = 不限）</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 应用更新入口：SHOW_UPDATE_UI=false 时不显示；要恢复，把下面这段的 display:none 去掉即可 -->
+    <div id="updSettingBlock" style="margin-top:14px;display:none" class="dim">应用更新（Gitee 版本清单地址，留空 = 不检查更新）
+      <div class="keybox" style="margin-top:6px">
+        <input id="setUpdateUrl" placeholder="https://gitee.com/用户名/仓库名/raw/master/version.json" style="flex:1">
+        <button id="setUpdateSave" class="btn">保存</button>
+        <button id="btnCheckUpd" class="btn ghost">立即检查</button>
+      </div>
+      <div class="dim" id="updHint" style="font-size:11px;margin-top:4px"></div>
+    </div>
+
+        <div id="settingsLowerLine" style="border-top:1px solid var(--line);margin-top:18px"></div>
+    <details id="advSettings" style="margin-top:10px">
+        <summary style="cursor:pointer;color:var(--dim);font-size:12px;letter-spacing:.06em">高级设置（Nexus Mods API Key · 代理地址 · 线路测速）</summary>
+      <div class="sec-title">Nexus Mods API Key</div>
+      <div class="keybox">
+        <input id="nxKey" type="password" placeholder="粘贴 Nexus API Key（可留空，仅影响下载直链）">
+        <button id="nxKeySave" class="btn accent">验证并保存</button>
+        <button id="nxKeyClear" class="btn danger">清除 API Key</button>
+      </div>
+      <div class="statusline" id="stKeyStatus">—</div>
+      <div style="margin-top:8px">
+        <a class="btn ghost" href="https://www.nexusmods.com/users/myaccount?tab=api" data-openurl="https://www.nexusmods.com/users/myaccount?tab=api" target="_blank" rel="noreferrer">去 Nexus 获取 API Key ↗</a>
+      </div>
+  
+      <div class="sec-title">模序 Modulus 账号</div>
+      <div class="keybox">
+        <input id="mdLoginUser" type="text" placeholder="模序用户名">
+        <input id="mdLoginPass" type="password" placeholder="模序密码">
+        <button id="mdLoginBtn" class="btn accent">登录</button>
+        <button id="mdLogoutBtn" class="btn danger">退出登录</button>
+      </div>
+      <div class="statusline" id="stMdAccount">未登录</div>
+      <div class="dim" style="font-size:11px">登录后点「下载」会优先用模序官方直链；未登录会先提示登录，登录后自动继续直链下载；直链不可用再走夸克、百度网盘。</div>
+      <div style="margin-top:8px"><a class="btn ghost" href="https://modulus.top/mods/" data-openurl="https://modulus.top/mods/" target="_blank" rel="noreferrer">去模序 Modulus 官网 ↗</a></div>
+
+      <div id="nxmSec" class="hidden">
+        <div class="sec-title">NXM 协议（网页一键取直链）</div>
+        <div class="statusline" id="stNxmStatus">—</div>
+      </div>
+  
+        <div class="row"><label>代理地址</label>
+          <input id="setDlProxy" type="text" placeholder="留空 = 用系统代理；如 http://127.0.0.1:7890" style="flex:1">
+          <button class="btn xs" id="setDlProxySave">保存</button>
+        </div>
+      <div class="sec-title">线路测速</div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn xs accent" id="btnSpeed">开始测速</button>
+        <span class="dim">对国际基线 / GameBanana / Nexus 各采样一次（约 10~45 秒，线路差时更久），换节点后可对比</span>
+      </div>
+      <div id="speedResult" style="margin-top:8px"></div>
+      </details>
+
+    <div id="settingsSaveBar" style="position:sticky;bottom:-18px;margin-top:10px;padding:10px 0;border-top:0;display:flex;justify-content:flex-end;align-items:center;gap:12px;background:transparent;z-index:3">
+        <span id="settingsDirty" class="dim" style="font-size:12px">已保存</span>
+        <button id="settingsSaveAll" class="btn accent">保存设置</button>
+      </div>
+    </div>
+
+  <footer>
+    <b>GameBanana 用法：</b>点「① 同步 Mod 列表」拉取全部目录（约 3050 条）→「② 抓取下载链接」批量提取直链 →「③ 导出」。
+    抓取可随时停止、断点续抓。<br>
+    <b>Nexus 用法：</b>点「① 同步 Nexus 列表」（94 个 Mod，约 10 秒）→「② 抓取文件信息」获取文件清单；
+    每个文件可用「文件页」手动下载；如需接口直链，请填写 API Key（且账号为 Premium）。<br>
+    <b>免责声明：</b>本工具仅通过 GameBanana 官方公开 API 与 Nexus Mods 公开接口读取元数据与链接；
+    第三方 Mod 的安装与使用请自行评估风险，并遵守各游戏用户协议与平台规则。
+  </footer>
+</div>
+
+<div id="updateBar" class="updatebar hidden">
+  应用已更新（页面里还是旧版本代码）
+  <button class="btn xs accent" id="updateReload">点击刷新</button>
+</div>
+
+<div class="modal hidden" id="imgModal">
+  <button class="btn xs ghost" id="imgModalClose" style="position:absolute;top:18px;right:22px">关闭 ✕</button>
+  <div class="imgbox">
+    <img id="imgModalImg" alt="">
+    <div class="imgcap" id="imgModalCap"></div>
+  </div>
+</div>
+
+
+</main>
+</div>
+
+<div id="modDetailModal" class="modal hidden">
+  <div class="modal-card mod-detail-card">
+    <div class="modal-head"><b id="modDetailTitle">Mod 详情</b><button id="modDetailClose" class="btn ghost">关闭</button></div>
+    <div id="modDetailBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<button id="backTopBtn" class="back-top" type="button" aria-label="一键返回顶部" data-tip="一键返回顶部"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l-8 8h5v8h6v-8h5z" fill="currentColor"/></svg></button>
+
+<script>window.__MCMX_TOKEN__ = "__MCMX_TOKEN_VALUE__";</script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const TOKEN = window.__MCMX_TOKEN__ || "";
+/* 统一带上会话令牌：本机其它网页/程序拿不到它，就无法调用 /api/* 操控应用 */
+const withTok = (headers) => Object.assign({}, headers || {}, TOKEN ? { "X-MCMX-Token": TOKEN } : {});
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const fmtN = (n) => (n == null ? "—" : Number(n).toLocaleString("zh-Hans-CN"));
+const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("zh-Hans-CN") : "—";
+const fmtSize = (b) => {
+  if (b == null) return "—";
+  if (b < 1024) return b + " B";
+  if (b < 1048576) return Math.round(b / 1024) + " KB";
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + " GB";
+  return (b / 1048576).toFixed(1) + " MB";
+};
+const fmtDur = (s) => { if (s == null) return "—"; if (s < 60) return Math.ceil(s) + " 秒";
+  const m = Math.floor(s / 60), r = Math.round(s % 60); return m + " 分" + (r ? " " + r + " 秒" : ""); };
+
+const S = {
+  game: "wuwa",
+  q: "", char: "all", sort: "updated_desc", rated: "all", fetched: "all", fmt: "",
+  page: 1, perpage: 100, total: 0, items: [],
+  selected: new Set(), expanded: new Set(), detailCache: new Map(),
+  stats: null, running: false, timer: null,
+};
+
+/* 记住筛选条件（刷新/重开窗口后原样恢复） */
+const SHOW_UPDATE_UI = false;   // 只控制设置里「应用更新」那一块是否显示；更新横幅与检查功能不受影响
+const FILTER_KEY = "mcmx.filters.v1";
+function saveFilters() {
+  try {
+    localStorage.setItem(FILTER_KEY, JSON.stringify({
+      game: S.game, q: S.q, char: S.char, sort: S.sort, rated: S.rated,
+      fetched: S.fetched, fmt: S.fmt, perpage: S.perpage,
+    }));
+  } catch (e) { /* 隐私模式等忽略 */ }
+}
+function loadFilters() {
+  try {
+    const o = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}") || {};
+    if (o.game === "wuwa" || o.game === "zzz" || o.game === "nte" || o.game === "silver" || o.game === "azur") S.game = o.game;
+    if (typeof o.q === "string") S.q = o.q;
+    if (typeof o.char === "string") S.char = o.char;
+    if (typeof o.sort === "string" && o.sort) S.sort = o.sort;
+    if (typeof o.rated === "string") S.rated = o.rated;
+    if (typeof o.fetched === "string") S.fetched = o.fetched;
+    if (typeof o.fmt === "string") S.fmt = o.fmt;
+  } catch (e) { /* 忽略损坏值 */ }
+}
+const GAME_MEM_KEY = "mcmx.gameMemory.v1";
+let GAME_MEMORY = {};
+function loadGameMemory() {
+  try { GAME_MEMORY = JSON.parse(localStorage.getItem(GAME_MEM_KEY) || "{}") || {}; }
+  catch (e) { GAME_MEMORY = {}; }
+}
+function saveGameMemory(game) {
+  try {
+    if (typeof PAGE_VIEW !== "undefined" && PAGE_VIEW !== "market") return;
+    const g = game || S.game;
+    const m = GAME_MEMORY[g] || (GAME_MEMORY[g] = {});
+    m.src = SRC;
+    if (SRC === "gb") m.gbPage = S.page; else if (SRC === "nexus") m.nxPage = NX.page; else m.mdPage = MD.page;
+    m.scrollY = Math.round(window.scrollY || 0);
+    localStorage.setItem(GAME_MEM_KEY, JSON.stringify(GAME_MEMORY));
+  } catch (e) { /* 忽略 */ }
+}
+function applyGameMemoryUI(g) {
+  const m = GAME_MEMORY[g] || {};
+  if (m.src === "modulus") SRC = "modulus"; else SRC = (m.src === "nexus" && !!NEXUS_DOMAINS[g]) ? "nexus" : "gb";
+  S.page = Math.max(1, parseInt(m.gbPage || 1, 10) || 1);
+  NX.page = Math.max(1, parseInt(m.nxPage || 1, 10) || 1);
+  MD.page = Math.max(1, parseInt(m.mdPage || 1, 10) || 1);
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.src === SRC));
+  $("#wrapGb").classList.toggle("hidden", SRC !== "gb");
+  $("#wrapNexus").classList.toggle("hidden", SRC !== "nexus");
+  $("#wrapModulus").classList.toggle("hidden", SRC !== "modulus");
+  return m;
+}
+let _gmScrollTimer = 0;
+window.addEventListener("scroll", () => { clearTimeout(_gmScrollTimer); _gmScrollTimer = setTimeout(() => saveGameMemory(), 200); }, { passive: true });
+
+function applyFiltersToUI() {
+  const set = (sel, v) => { const el = $(sel); if (el) el.value = v; };
+  set("#inpQ", S.q); set("#selSort", S.sort); set("#selRated", S.rated);
+  set("#selFetched", S.fetched); set("#selFmt", S.fmt || ""); set("#selPerpage", String(S.perpage));
+  syncFmtFilterVisibility();
+  // 角色下拉在 loadStats 之后才有选项，那里再设
+}
+function syncFmtFilterVisibility() {
+  const isNte = S.game === "nte";
+  const el = $("#selFmt");
+  if (el) {
+    el.style.display = isNte ? "" : "none";
+    if (isNte) {
+      const o3 = el.querySelector('option[value="3Dmigoto"]'); if (o3) o3.hidden = false;
+      const ou = el.querySelector('option[value="UE4SS"]'); if (ou) ou.hidden = true;
+      el.value = S.fmt || "";
+    } else { el.value = ""; S.fmt = ""; }
+  }
+  const nxel = $("#nxFmt");
+  if (nxel) {
+    nxel.style.display = isNte ? "" : "none";
+    if (isNte) nxel.value = NX.fmt || ""; else { nxel.value = ""; NX.fmt = ""; }
+  }
+}
+
+let SRC = "gb";    // 当前数据源：gb | nexus | modulus
+let VIEW_SEQ = 0;   // 视图切换序号：异步返回时对不上就丢弃（防快速切换串页）
+let BLUR = false;  // 是否模糊敏感预览图（默认关：全部显示清晰预览）
+
+function renderChips() {
+  const box = $("#statChips");
+  if (SRC === "modulus") {
+    const st = MD.stats || {};
+    box.innerHTML = [
+      ["模序 Mod", fmtN(st.total_mods || 0)],
+      ["角色", fmtN((st.char_counts || []).length)],
+      ["格式", fmtN((st.mode_counts || []).length)],
+      ["上次同步", st.last_sync_ts ? fmtDate(st.last_sync_ts) : "—"],
+    ].map(([k, v]) => `<span class="chip">${k}<b>${v}</b></span>`).join("");
+    return;
+  }
+  if (SRC === "gb") {
+    const st = S.stats;
+    if (!st) { box.innerHTML = ""; return; }
+    box.innerHTML = [
+      ["Mod 总数", fmtN(st.total_mods)],
+      ["已抓链接", fmtN(st.fetched_mods)],
+      ["链接文件", fmtN(st.total_files)],
+      ["敏感分级", fmtN(st.rated_mods)],
+      ["上次同步", st.last_sync_ts ? fmtDate(st.last_sync_ts) : "—"],
+    ].map(([k, v]) => `<span class="chip">${k}<b>${v}</b></span>`).join("");
+  } else {
+    const st = (NX.settings && NX.settings.stats) || null;
+    if (!st) { box.innerHTML = ""; return; }
+    box.innerHTML = [
+      ["Nexus Mod", fmtN(st.total_mods)],
+      ["已抓文件信息", fmtN(st.files_fetched)],
+      ["文件数", fmtN(st.total_files)],
+      ["18+", fmtN(st.adult_mods)],
+      ["上次同步", st.last_sync_ts ? fmtDate(st.last_sync_ts) : "—"],
+    ].map(([k, v]) => `<span class="chip">${k}<b>${v}</b></span>`).join("");
+  }
+}
+
+/* 角色下拉：按首字母分组（A~Z），非字母开头（含「未分类」「NPCs & Entities」以外）归入“其他”置底；
+   组内与组间都按名称稳定排序，不再随数量变化来回跳。 */
+function charGroupKey(name) {
+  const s = String(name || "").trim();
+  if (!s) return "#";
+  const c = s[0].toUpperCase();
+  return (c >= "A" && c <= "Z") ? c : "#";
+}
+
+const CHAR_CN = {"wuwa": {"Rover Female": "女漂泊者", "Rover Male": "男漂泊者", "Changli": "长离", "Shorekeeper": "守岸人", "Yinlin": "吟霖", "Camellya": "椿", "Carlotta": "珂莱塔", "Jinhsi": "今汐", "Cartethyia": "卡提希娅", "Phoebe": "菲比", "Cantarella": "坎特蕾拉", "Aemeath": "爱弥斯", "Chisa": "千咲", "Hiyuki": "绯雪", "Augusta": "奥古斯塔", "Iuno": "尤诺", "Lupa": "露帕", "Zani": "赞妮", "Sanhua": "散华", "Phrolova": "弗洛洛", "Lynae": "琳奈", "Hsin": "辛", "Zhezhi": "折枝", "Yangyang: Xuanling": "秧秧·玄翎", "Galbrena": "嘉贝莉娜", "Qingxiao": "清霄", "Baizhi": "白芷", "Ciaccona": "夏空", "Suisui": "岁穗", "Jianxin": "鉴心", "Danjin": "丹瑾", "Yangyang": "秧秧", "Verina": "维里奈", "Mornye": "莫宁", "Taoqi": "桃祈", "Chixia": "炽霞", "Lucilla": "露西拉", "Lily": "莉莉", "Encore": "安可", "Xiangli Yao": "相里要", "Qiuyuan": "仇远", "Jiyan": "忌炎", "Denia": "黛妮娅", "Calcharo": "卡卡罗", "Sigrika": "西格莉卡", "Roccia": "洛可可", "Suoming": "锁溟", "Lumi": "灯灯", "Brant": "布兰特", "Lucy": "露西", "Buling": "卜灵", "Mortefi": "莫特斐", "Yuanwu": "渊武", "Luuk Herssen": "陆·赫斯", "Lingyang": "凌阳", "Rebecca": "丽贝卡", "Youhu": "釉瑚", "Aalto": "秋水", "Jingran": "景燃"}, "zzz": {"Nicole Demara": "妮可·德玛拉", "Von Lycaon": "冯·莱卡恩", "Anby Demara": "安比·德玛拉", "Wise": "哲", "Koleda Belobog": "珂蕾妲·贝洛伯格", "Soldier 11": "「11号」", "Ellen Joe": "艾莲·乔", "Grace Howard": "格莉丝·霍华德", "Piper Wheel": "派派·韦尔", "Belle": "铃", "Anton Ivanov": "安东·伊万诺夫", "Nekomiya Mana": "猫宫又奈", "Corin Wickes": "可琳·威克斯", "Billy Kid": "比利·奇德", "Soukaku": "苍角", "Ben Bigger": "本·比格", "Zhu Yuan": "朱鸢", "Jane Doe": "简·杜", "Qingyi": "青衣", "Seth Lowell": "赛斯·洛威尔", "Caesar King": "凯撒·金", "Burnice White": "柏妮思·怀特", "Lighter": "莱特", "Hoshimi Miyabi": "星见雅", "Asaba Harumasa": "浅羽悠真", "Astra Yao": "耀嘉音", "Evelyn Chevalier": "伊芙琳", "Pulchra Fellini": "波可娜·费雷尼", "Soldier 0 Anby": "零号·安比", "Trigger": "「扳机」", "Vivian Banshee": "薇薇安·班希", "Yixuan": "仪玄", "Pan Yinhu": "潘引壶", "Ju Fufu": "橘福福", "Komano Manato": "狛野真斗", "Alice Thymefield": "爱丽丝·泰姆菲尔德", "Seed": "「席德」", "Orphie Magnusson": "奥菲丝·马格努森", "Zhao": "照", "Lucia Elowen": "卢西娅·艾洛温", "Yidhari Murphy": "伊德海莉·墨菲", "Dialyn": "琉音", "Banyue": "般岳", "Ye Shunguang": "叶瞬光", "Sunna": "千夏", "Aria": "爱芮", "Nangong Yu": "南宫羽", "Cissia": "希希芙", "Promeia": "普罗米娅", "Starlight Billy": "星徽·比利·奇德", "Velina Airgid": "维琳娜·艾嘉德", "Pyrois": "佩洛伊斯", "Sigrid de L'Azur": "希格莉德·德拉叙尔", "Norma Hollowell": "诺姆·霍洛维尔", "Remielle Dan": "蕾米埃尔·丹", "Claret Flint": "克拉蕾·弗林特", "Roxy Ifrita Pryce": "洛克茜·伊芙莉塔·普莱斯", "Phoenix Reffaella": "菲欧妮·蕾法爱菈", "Severian Lowell": "赛维里安·洛威尔", "Robin": "知更鸟", "Kafka": "卡芙卡", "Alexandrina Sebastiane": "丽娜", "Yanagi Tsukishiro": "月城柳", "Yuzuha Ukinami": "浮波柚叶", "Hugo Vlad": "雨果", "Eous": "伊埃斯", "Sharkboo": "鲨鱼布", "Bagboo": "背包布", "Resonaboo": "共鸣布", "Avocaboo": "牛油果布", "Exploreboo": "探险布", "Rocketboo": "火箭布", "Penguinboo": "企鹅布", "Amillion": "百万", "Butler": "管家", "Safety": "安全", "Luciana de Montefio": "露西娅娜", "Eldreda Sunbringer": "艾尔德雷达", "Lindverne Sunbringer": "林德薇恩", "Dracaene Sunbringer": "德拉凯涅", "Sunbringer": "森布林格"}, "nte": {"Zero (F)": "异能者·零（女）", "Zero (M)": "异能者·零（男）", "Hotori": "月退浔", "Nanally": "娜娜莉", "Daffodill": "达芙蒂尔", "Sakiri": "早雾", "Edgar": "埃德嘉", "Adler": "阿德勒", "Haniel": "哈尼娅", "Hathor": "哈索尔", "Jiuyuan": "九原", "Mint": "薄荷", "Shinku": "真红", "Iroi": "伊洛伊", "Baicang": "白藏", "Skia": "翳", "Fadia": "法帝娅", "Lacrimosa": "安魂曲", "Chaos": "卡厄斯", "Linko": "灵可", "Elyms": "曳尔沐", "Exe": "Exe", "Chiz": "小吱", "Blackbird": "黑羽", "Akane": "明音凛", "Zankou": "残虹", "Nitsa": "妮夏", "Aurelia": "海月", "Xun": "浔"}, "silver": {"Munin": "雾宁", "Cinderella": "灰姑娘", "Gratia": "库拉蒂", "Feys": "菲斯", "Red Rose": "红蔷薇", "Cordelia": "考狄莱", "Bentham": "边沁", "Alf": "阿芙", "Tinsley": "汀思黎", "Hugin": "海基", "Firtho": "法索", "Morgane": "摩戈"}};
+function charCn(name) { return (CHAR_CN[S.game] || {})[name] || ''; }
+
+let _charCnFilling = false;
+async function fillMissingCharCn(cats) {
+  if (_charCnFilling) return;
+  const missing = (cats || []).filter(c => c.name && !charCn(c.name) && /[A-Za-z]/.test(c.name));
+  if (!missing.length) return;
+  _charCnFilling = true;
+  try {
+    for (const c of missing) {
+      try {
+        const r = await api(`/api/char_cn?game=${S.game}&name=${encodeURIComponent(c.name)}`);
+        if (r && r.name) {
+          (CHAR_CN[S.game] = CHAR_CN[S.game] || {})[c.name] = r.name;
+          const opt = [...document.querySelectorAll("#selChar option")].find(o => o.value === c.name);
+          if (opt) opt.textContent = `${c.name}（${r.name}）（${c.count}）`;
+        }
+      } catch (e) { break; }
+      await new Promise(r => setTimeout(r, 200));
+    }
+  } finally { _charCnFilling = false; }
+}
+
+function buildCharOptions(cats) {
+  const groups = new Map();
+  for (const c of (cats || [])) {
+    const k = charGroupKey(c.name);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  const keys = [...groups.keys()].sort((a, b) => {
+    if (a === b) return 0;
+    if (a === "#") return 1;      // “其他”永远放最后
+    if (b === "#") return -1;
+    return a < b ? -1 : 1;
+  });
+  let html = "";
+  for (const k of keys) {
+    const arr = groups.get(k).sort((x, y) =>
+      String(x.name).localeCompare(String(y.name), "en", { sensitivity: "base" }));
+    html += `<optgroup label="${k === "#" ? "其他" : k}（${arr.length}）">`;
+    for (const c of arr) {
+      const cn = charCn(c.name);
+      html += `<option value="${esc(c.name)}">${esc(c.name)}${cn ? "（" + esc(cn) + "）" : ""}（${c.count}）</option>`;
+    }
+    html += "</optgroup>";
+  }
+  return html;
+}
+
+function toast(msg, cls) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast " + (cls || "");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.add("hidden"), 4200);
+}
+
+async function api(path, opts) {
+  opts = opts || {};
+  opts.headers = withTok(opts.headers);
+  const r = await fetch(path, opts);
+  let data = null;
+  try { data = await r.json(); } catch (e) { /* 非 JSON */ }
+  if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+  return data;
+}
+const post = (path, body) => api(path, {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body || {})
+});
+
+/* 带令牌下载文件（导出 CSV/JSON 等）：导航式 location.href 无法加自定义头，改走 fetch+blob */
+async function downloadWithToken(path) {
+  const r = await fetch(path, { headers: withTok() });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const blob = await r.blob();
+  const cd = r.headers.get("Content-Disposition") || "";
+  let name = "download";
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
+  if (m) { try { name = decodeURIComponent(m[1]); } catch (e) { name = m[1]; } }
+  const a = document.createElement("a");
+  const u = URL.createObjectURL(blob);
+  a.href = u; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 15000);
+}
+
+/* 交给系统默认浏览器打开（保证用你已登录 Nexus 的浏览器；8 秒内同链接去重防连点） */
+const _recentOpen = {};
+function openExt(url) {
+  if (!url) return;
+  const now = Date.now();
+  if (_recentOpen[url] && now - _recentOpen[url] < 8000) return;
+  _recentOpen[url] = now;
+  fetch("/api/open?url=" + encodeURIComponent(url), { headers: withTok() })
+    .then(r => r.json())
+    .then(d => { if (d && d.error) toast(d.error, "err"); })
+    .catch(() => window.open(url, "_blank"));
+}
+
+/* ---------------- 应用内简介与中英翻译 ---------------- */
+const DESC_OPEN = new Set();                 // 会话内记录"简介展开"状态（src:id），避免污染数据缓存
+function upgradeThumb(el) {
+  // 预览图渐进升级链：100 档先显示（本地 16ms）→ 530 → 原图，逐级后台替换，不阻塞布局
+  const chain = [el.dataset.hd, el.dataset.hd2].filter(Boolean);
+  if (!chain.length || el.dataset.upgraded) return;
+  el.dataset.upgraded = "1";
+  (function step(i) {
+    if (i >= chain.length) return;
+    const h = new Image();
+    h.onload = () => { el.src = chain[i]; step(i + 1); };
+    h.onerror = () => {};
+    h.src = chain[i];
+  })(0);
+}
+
+function descBlockHtml(src, id, d) {
+  const text = (d.descFull || d.summary || "").trim();
+  return `
+    <div class="descbox">
+      <div class="deschead"><b>简介</b></div>
+      <div id="descbody-${src}-${id}" style="margin-top:8px">
+      <div class="desctext" id="desc-${src}-${id}">${text ? esc(text) : (d.descLoading ? "（简介加载中…）" : "（该 Mod 没有提供文字简介）")}</div>
+      <div style="margin:8px 0 2px">
+        <button class="btn xs accent" data-transdesc="${src}:${id}">翻译成中文</button>
+      </div>
+        <div class="desctext zh ${d.transText ? "" : "hidden"}" id="trans-${src}-${id}">${esc(d.transText || "")}</div>
+      </div>
+    </div>`;
+}
+
+async function loadDesc(src, id) {
+  const cache = src === "nx" ? NX.cache : S.detailCache;
+  const d0 = cache.get(id) || {};
+  if (d0.descLoading) return;                // 防重复并发
+  d0.descLoading = true;
+  cache.set(id, d0);
+  try {
+    let r;
+    if (src === "nx") r = await api(`/api/nexus/mods/${id}/description?game=${S.game}`);
+    else r = await api(`/api/gb/mods/${id}/detail`);
+    const d = cache.get(id) || {};
+    d.descFull = ((src === "nx" ? (r.description || r.summary) : r.description) || "").trim();
+    d.descLoaded = true;
+    d.descLoading = false;
+    const hadFiles = (d.files || []).length > 0;
+    if (src === "gb" && r.files && r.files.length) { d.files = r.files; d.file_count = r.files.length; }
+    if (src === "gb") d.mirrors = r.mirrors || [];
+    // 详情实时数据已由服务端校准入库：同步列表徽章，避免「已抓取 2 个文件」对上 3 行
+    const row = S.items.find(x => x.id === id);
+    if (src === "gb" && row && (r.files || []).length) {
+      const n = r.files.length;
+      if (!row.links_fetched) row.links_fetched = 1;
+      if (row.file_count !== n) {
+        row.file_count = n;
+        const cell = document.getElementById(`st-${id}`);
+        if (cell) cell.innerHTML = statusHtml(row);      // 就地换徽章，不整表重绘
+        loadStats().catch(() => {});                      // 顶部「链接文件」同步 +n
+      }
+    }
+    // 服务端已把实时结果校准入库 → 用新数据重渲染文件表（否则本次展开仍是旧行数）
+    if (src === "gb" && r.reconciled) {
+      d.files = r.files || [];
+      d.file_count = d.files.length;
+      d.descLoaded = true;              // 防止 loadDetail 再次触发 loadDesc
+      cache.set(id, d);
+      loadDetail(id);
+      return;
+    }
+    cache.set(id, d);
+    // 就地更新（避免整块重渲染跳动）
+    const box = document.getElementById(`desc-${src}-${id}`);
+    if (box) {
+      box.textContent = d.descFull || "（该 Mod 没有提供文字简介）";
+      if (src === "gb" && (d.mirrors || []).length && !document.getElementById(`mirrors-${src}-${id}`)) {
+        const mrow = document.createElement("div");
+        mrow.id = `mirrors-${src}-${id}`;
+        mrow.className = "mirrorbox";
+        mrow.innerHTML = `<div class="dim" style="margin:6px 0 3px;font-size:11px">备用链接（作者提供，打开后按页面提示下载）：</div>` +
+          d.mirrors.map(mm => `<div class="mirrorrow">
+            <span class="mtag">${esc(mm.label)}</span>
+            <span class="dim" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(mm.url)}</span>
+            <a class="btn xs" href="${esc(mm.url)}" target="_blank" rel="noreferrer" data-openurl="${esc(mm.url)}">打开</a>
+            <button class="btn xs ghost" data-copy="${esc(mm.url)}">复制</button>
+          </div>`).join("");
+        box.insertAdjacentElement("afterend", mrow);
+      }
+    } else if (src === "gb" && !hadFiles && (d.files || []).length) {
+      loadDetail(id);                        // 首次拿到文件列表时重渲染（descLoaded 已置位，不会循环）
+    }
+  } catch (e) {
+    const d = cache.get(id) || {};
+    d.descLoading = false;
+    cache.set(id, d);
+    const box = document.getElementById(`desc-${src}-${id}`);
+    if (box) box.textContent = "（简介加载失败：" + e.message + "）";
+    else toast("简介自动加载失败，可稍后重试", "err");
+  }
+}
+
+async function transDesc(src, id, btn) {
+  const cache = src === "nx" ? NX.cache : S.detailCache;
+  const d = cache.get(id) || {};
+  const source = (d.descFull || d.summary || "").trim();
+  if (!source) { toast(src === "gb" ? "请先点「加载完整简介」" : "该 Mod 没有文字简介", "err"); return; }
+  btn.disabled = true;
+  btn.textContent = "翻译中…";
+  try {
+    const r = await post("/api/translate", { text: source });
+    const box = document.getElementById(`trans-${src}-${id}`);
+    if (box) { box.textContent = r.text; box.classList.remove("hidden"); }
+    d.transText = r.text;
+    cache.set(id, d);
+    toast(`翻译完成（${r.cached ? "缓存" : r.provider}${r.truncated ? "；长文仅翻译前 3500 字" : ""}）`, "ok");
+  } catch (e) {
+    toast("翻译失败：" + e.message, "err");
+  }
+  btn.disabled = false;
+  btn.textContent = "翻译成中文";
+}
+
+/* ---------------- 统计与筛选选项 ---------------- */
+async function loadStats() {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  const st = await api("/api/stats?game=" + _vg);
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return st;
+  S.stats = st;
+  BLUR = !!st.blur_sensitive;
+  $("#chkBlur").checked = BLUR;
+  // 每日自动同步可见性：刚完成（3 分钟内）→ 提示一次；正在跑 → 由常驻轮询显示进度条
+  if (!S.syncToastShown && st.auto_sync_daily && st.last_sync_ts &&
+      Date.now() / 1000 - st.last_sync_ts < 180 && st.task?.kind !== "sync") {
+    S.syncToastShown = true;
+    toast(`每日自动同步已完成（当前目录 ${st.total_mods} 个 Mod）`, "ok");
+  }
+  const asw = $("#chkAutoSync");
+  if (asw) asw.checked = st.auto_sync_daily !== false;
+  const ftw = $("#setThreads");
+  if (ftw) ftw.value = (st.fetch_threads === 0 || st.fetch_threads) ? st.fetch_threads : 0;
+  const uu = $("#setUpdateUrl");
+  if (uu && !uu.value) uu.value = st.update_url || "";
+  const fth = $("#setThreadsHint");
+  if (fth) {
+    const m = ((st.task && st.task.message) || "").match(/(\d+) 线程/);
+    if ((st.fetch_threads ?? 0) === 0)
+      fth.textContent = m ? `自动模式：最近一次任务实际使用 ${m[1]} 线程（按线路自动增减）`
+                          : "自动模式：任务开始后自动探测最优线程数";
+    else
+      fth.textContent = `手动固定 ${st.fetch_threads} 线程（填 0 可切换回自动）`;
+  }
+  $("#cntGb").textContent = st.total_mods ? `（${fmtN(st.total_mods)}）` : "";
+  if (SRC === "gb" || SRC === "modulus") renderChips();
+
+  const sel = $("#selChar"), cur = sel.value;
+  sel.innerHTML = `<option value="all">全部角色（${st.categories.length}）</option>` +
+    buildCharOptions(st.categories);
+  fillMissingCharCn(st.categories);
+  sel.value = (cur && cur !== "all") ? cur : (S.char || "all");
+  if (!sel.value) sel.value = "all";
+  if (sel.value !== (cur || "all")) sel.value = "all";   // 原选项已消失时回到「全部」
+
+  if (st.min_interval) {
+    const sel = $("#selInterval");
+    if (sel) {
+      const iv = Number(st.min_interval).toFixed(1);   // 归一化为 "1.0" 格式，匹配选项值
+      if (sel.querySelector(`option[value="${iv}"]`)) sel.value = iv;
+    }
+  }
+  updateFetchEst();
+  return st;
+}
+
+/* ---------------- 列表 ---------------- */
+function params(extra) {
+  const p = new URLSearchParams({
+    game: S.game,
+    q: S.q, char: S.char, sort: S.sort, rated: S.rated, fetched: S.fetched, fmt: S.fmt || "",
+    page: S.page, perpage: S.perpage,
+  });
+  if (extra) for (const k in extra) p.set(k, extra[k]);
+  return p;
+}
+
+const FAV_KEY = "mcmx.favorites.v1";
+let FAV_MODE = false;
+let FAVS = { wuwa: [], zzz: [], nte: [], silver: [], azur: [] };
+const FAVNX_KEY = "mcmx.favorites.nx.v1";
+let FAVNXS = { wuwa: [], zzz: [], nte: [], silver: [], azur: [] };
+try {
+  const sn = JSON.parse(localStorage.getItem(FAVNX_KEY) || "{}") || {};
+  for (const g of ["wuwa", "zzz", "nte", "silver", "azur"]) if (Array.isArray(sn[g])) FAVNXS[g] = sn[g].map(Number).filter(Number.isFinite);
+} catch (e) { /* 忽略损坏的收藏数据 */ }
+try {
+  const saved = JSON.parse(localStorage.getItem(FAV_KEY) || "{}") || {};
+  for (const g of ["wuwa", "zzz", "nte", "silver", "azur"]) if (Array.isArray(saved[g])) FAVS[g] = saved[g].map(Number).filter(Number.isFinite);
+} catch (e) { /* 忽略损坏的收藏数据 */ }
+function favIds(game = S.game) { return FAVS[game] || []; }
+function isFav(id) { return favIds().includes(Number(id)); }
+function favNxIds(game = S.game) { return FAVNXS[game] || []; }
+function isFavNx(id) { return favNxIds().includes(Number(id)); }
+function saveFavs() { try { localStorage.setItem(FAV_KEY, JSON.stringify(FAVS)); } catch (e) {} }
+function saveFavNx() { try { localStorage.setItem(FAVNX_KEY, JSON.stringify(FAVNXS)); } catch (e) {} }
+function updateFavUI() {
+  const n = $("#favCount"); if (n) n.textContent = String(favIds().length + favNxIds().length);
+  document.querySelectorAll("[data-fav]").forEach(b => {
+    const on = isFav(parseInt(b.dataset.fav));
+    b.classList.toggle("faved", on); b.textContent = on ? "♥" : "♡";
+    b.title = on ? "取消收藏" : "收藏";
+  });
+  document.querySelectorAll("[data-nxfav]").forEach(b => {
+    const on = isFavNx(parseInt(b.dataset.nxfav));
+    b.classList.toggle("faved", on); b.textContent = on ? "♥" : "♡";
+    b.title = on ? "取消收藏" : "收藏";
+  });
+}
+function toggleNxFavorite(id) {
+  id = Number(id);
+  const arr = favNxIds().slice(); const at = arr.indexOf(id); const added = at < 0;
+  if (added) arr.push(id); else arr.splice(at, 1);
+  FAVNXS[S.game] = arr; saveFavNx(); updateFavUI();
+  toast(added ? "已加入收藏" : "已取消收藏", "ok");
+  if (FAV_MODE && !added) nxLoad();
+}
+function toggleFavorite(id) {
+  id = Number(id);
+  const arr = favIds().slice();
+  const at = arr.indexOf(id);
+  const added = at < 0;
+  if (added) arr.push(id); else arr.splice(at, 1);
+  FAVS[S.game] = arr; saveFavs(); updateFavUI();
+  toast(added ? "已加入收藏" : "已取消收藏", "ok");
+  if (FAV_MODE && !added) loadMods();
+}
+async function loadCatalogMods(append = false) {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  if (append) {
+    if (!S.total || S.items.length >= S.total) return;
+    const p = params(); p.set("page", String(S.page + 1));
+    const d = await api("/api/mods?" + p.toString());
+    if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+    if (!d.items || !d.items.length) return;
+    S.page += 1; S.total = d.total; S.items = S.items.concat(d.items);
+    saveGameMemory();
+    renderTable(); renderPager(); updateFavUI();
+    return;
+  }
+  S.page = 1;
+  const d = await api("/api/mods?" + params().toString());
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+  S.total = d.total; S.items = d.items;
+  renderTable(); renderPager(); updateFavUI();
+}
+async function loadFavorites() {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  const ids = favIds();
+  if (!ids.length) {
+    S.total = 0; S.items = [];
+    renderTable(); renderPager(); updateFavUI();
+    return;
+  }
+  const d = await api("/api/mods?" + params({ ids: ids.join(",") }).toString());
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+  S.total = d.total; S.items = d.items;
+  renderTable(); renderPager(); updateFavUI();
+}
+async function loadMods(append = false) {
+  return FAV_MODE ? loadFavorites() : loadCatalogMods(append);
+}
+
+let _moreLoading = false;
+async function maybeLoadMore() {
+  if (PAGE_VIEW !== "market" || FAV_MODE || _moreLoading) return;
+  if (window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 600) return;
+  _moreLoading = true;
+  try {
+    if (SRC === "nexus") {
+      if (NX.items.length < NX.total) await nxLoad(true);
+    } else if (SRC === "modulus") {
+      if (MD.items.length < MD.total) await mdLoad(true);
+    } else if (S.items.length < S.total) await loadMods(true);
+  } catch (e) { /* 忽略 */ } finally { _moreLoading = false; }
+}
+window.addEventListener("scroll", maybeLoadMore, { passive: true });
+setInterval(maybeLoadMore, 1500);
+
+const _backTopBtn = $("#backTopBtn");
+if (_backTopBtn) {
+  const _syncBackTop = () => _backTopBtn.classList.toggle("show", window.scrollY > 500);
+  window.addEventListener("scroll", _syncBackTop, { passive: true });
+  _backTopBtn.onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
+  _syncBackTop();
+}
+
+/* GameBanana 缩略图 URL（530-90_xxx.jpg）→ 原图（xxx.jpg） */
+function bigThumbUrl(url) {
+  return String(url || "").replace(/\/(\d+)-90_/, "/");
+}
+
+/* 派生轻量尺寸：兼容“530-90_xxx.jpg”（有 530 档）与“xxx.jpg”（原件：100/220 档仍存在，实测已验证） */
+function thumbSizes(url) {
+  const m = String(url || "").match(/^(.*\/)(?:(\d+)-90_)?([^/]+)$/);
+  if (!m) return null;
+  const dir = m[1], fname = m[3];
+  return { small: dir + "100-90_" + fname, mid: dir + "220-90_" + fname, big: dir + fname };
+}
+
+function thumbHtml(m) {
+  const rated = !!m.rated;
+  if (!m.thumb) return `<div class="ph">${rated ? "18+" : "无图"}</div>`;
+  // 走本地缩略图代理：命中 <10ms；未命中 302 到图床，同时后台预热
+  return `<img loading="lazy" decoding="async" src="/api/thumb/${m.id}?s=530&v=3"
+    class="${rated && BLUR ? "blurred" : ""}"
+    data-thumb="${m.id}" data-mid="${esc(m.thumb)}" data-big="${esc(bigThumbUrl(m.thumb))}"
+    data-cap="${esc(m.name)}" title="点击放大查看" alt="">`;
+}
+
+function statusHtml(m) {
+  if (m.last_error && !m.links_fetched) return `<span class="badge bad">失败</span> <span class="dim">${esc((m.last_error || "").slice(0, 40))}</span>`;
+  if (m.links_fetched) {
+    const n = m.file_count || 0;
+    return n > 0 ? `<span class="badge ok">已抓取 ${n} 个文件</span>` : `<span class="badge warn">无文件</span>`;
+  }
+  return `<span class="badge">未抓取</span>`;
+}
+
+function renderTable() {
+  const box = $("#cardwrap");
+  if (!S.items.length) {
+    box.innerHTML = "";
+    const e = $("#empty");
+    e.classList.remove("hidden");
+    e.innerHTML = FAV_MODE
+      ? `<div class="big">收藏夹还是空的</div>点击 Mod 卡片下方的 ♡，收藏后就能在这里找到`
+      : ((S.stats && S.stats.total_mods === 0)
+        ? `<div class="big">本地还没有数据</div>点击上方「① 同步 Mod 列表」开始`
+        : `<div class="big">没有符合条件的 Mod</div>试试调整筛选条件`);
+    updateSelBar();
+    return;
+  }
+  $("#empty").classList.add("hidden");
+  renderCards();
+  updateSelBar();
+}
+
+function renderCards() {
+  const box = $("#cardwrap");
+  box.innerHTML = S.items.map(m => {
+    const checked = S.selected.has(m.id) ? "checked" : "";
+    const hot = (m.likes || 0) >= 1000;
+    return `<article class="modcard ${checked ? "sel" : ""}" data-id="${m.id}">
+      <div class="mc-cover">${thumbHtml(m)}
+        <label class="mc-cb" title="勾选用于批量操作"><input type="checkbox" data-cb="${m.id}" ${checked}></label>
+        ${hot ? `<span class="mc-hot">热门</span>` : ""}
+        ${m.version ? `<span class="mc-ver">v${esc(String(m.version).replace(/^v/i, ""))}</span>` : ""}
+      </div>
+      <div class="mc-body">
+        <a class="mc-name" href="${esc(m.url)}" data-openurl="${esc(m.url)}" target="_blank" rel="noreferrer" title="${esc(m.name)}">${esc(m.name)}</a>
+        <div class="mc-tags">
+          <span class="mc-tag role">${esc(m.sub_cat || "未分类")}</span>
+          ${m.fmt_tag ? `<span class="mc-tag fmt">${esc(m.fmt_tag)}</span>` : ""}
+          ${m.rated ? `<span class="mc-tag r18">18+</span>` : ""}
+        </div>
+        <div class="mc-actions">
+          <button class="mc-fav ${isFav(m.id) ? "faved" : ""}" data-fav="${m.id}" title="${isFav(m.id) ? "取消收藏" : "收藏"}">${isFav(m.id) ? "♥" : "♡"}</button>
+          <button class="mc-btn main" data-exp="${m.id}">下载 / 详情</button>
+          ${m.links_fetched
+            ? `<a class="mc-btn alt" href="${esc(m.url)}" data-openurl="${esc(m.url)}" target="_blank" rel="noreferrer">页面</a>`
+            : `<button class="mc-btn alt" data-fetch="${m.id}">抓取</button>`}
+        </div>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+function openModDetail(id) {
+  const m = S.items.find(x => x.id === id) || {};
+  $("#modDetailTitle").textContent = m.name || "Mod 详情";
+  $("#modDetailBody").innerHTML = `<div class="files" id="files-${id}"><span class="dim">加载中…</span></div>`;
+  $("#modDetailModal").classList.remove("hidden"); syncBodyScrollLock();
+  loadDetail(id);
+}
+
+$("#cardwrap").addEventListener("click", async (e) => {
+  const t = e.target;
+  const cb = t.closest("[data-cb]");
+  if (cb) {
+    const id = parseInt(cb.dataset.cb);
+    cb.checked ? S.selected.add(id) : S.selected.delete(id);
+    const card = cb.closest(".modcard"); if (card) card.classList.toggle("sel", cb.checked);
+    updateSelBar(); updateFetchEst();
+    return;
+  }
+  const fav = t.closest("[data-fav]");
+  if (fav) {
+    toggleFavorite(parseInt(fav.dataset.fav));
+    return;
+  }
+  const f = t.closest("[data-fetch]");
+  if (f) {
+    try { const r = await post("/api/links", { mode: "ids", ids: [parseInt(f.dataset.fetch)] });
+      toast(r.started ? "已加入抓取队列（1 个）" : (r.message || "无需抓取"), r.started ? "ok" : "");
+      if (r.started) startPolling(true); } catch (err) { toast(err.message, "err"); }
+    return;
+  }
+  const ex = t.closest("[data-exp]");
+  if (ex) {
+    openModDetail(parseInt(ex.dataset.exp));
+    return;
+  }
+});
+
+function syncBodyScrollLock() {
+  const locked = !$("#modDetailModal").classList.contains("hidden") || !$("#imgModal").classList.contains("hidden");
+  document.body.classList.toggle("modal-open", locked);
+}
+function closeModDetail() { $("#modDetailModal").classList.add("hidden"); syncBodyScrollLock(); }
+$("#modDetailClose").onclick = closeModDetail;
+$("#modDetailModal").addEventListener("click", (e) => {
+  if (e.target === $("#modDetailModal")) closeModDetail();
+});
+$("#modDetailBody").addEventListener("click", (e) => {
+  const cp = e.target.closest("[data-copy]");
+  if (cp) { copy(cp.getAttribute("data-copy")); return; }
+  const all = e.target.closest("[data-copyall]");
+  if (all) {
+    const d = S.detailCache.get(parseInt(all.getAttribute("data-copyall")));
+    if (d) copy((d.files || []).map(f => f.url).join("\\n"), "已复制 " + (d.files || []).length + " 条链接");
+  }
+});
+
+function renderPager() {
+  const el = $("#pgInfo"); if (!el) return;
+  el.textContent = `已加载 ${fmtN(S.items.length)} / 共 ${fmtN(S.total)} 条` + (S.items.length < S.total ? " · 继续往下滑加载" : "");
+}
+
+/* ---------------- 详情展开 ---------------- */
+// 链接发布时间：published_at = ISO8601 UTC；缺失明确显示「未知」，回退到 Mod 时间的标「估」
+function fmtPub(f) {
+  const at = (f && f.published_at) || "";
+  if (!at) return `<span class="dim">未知</span>`;
+  const tag = (f.published_state === "estimated") ? ` <span class="dim">(估)</span>` : "";
+  return `<span title="${esc(at)}">${esc(at.slice(0, 10))}</span>${tag}`;
+}
+
+async function loadDetail(id) {
+  const box = document.getElementById("files-" + id);
+  if (!box) return;
+  try {
+    let d = S.detailCache.get(id);
+    if (!d) { d = await api("/api/mods/" + id); S.detailCache.set(id, d); }
+    // 库内已缓存的简介正文直接同步填充：展开即显示，不等跨境实时接口
+    if (d.desc_full) { d.descFull = d.desc_full; d.descLoaded = true; }
+    const files = d.files || [];
+    // GB 走轻量 /Files 接口时 desc 为空：整列为空就不渲染，把宽度让给文件名
+    const hasDesc = files.some(f => (f.desc || "").trim());
+    if (!d.descLoaded && !d.descLoading) loadDesc("gb", id);   // 展开详情自动获取简介
+    const ratings = (d.ratings || []).join(" / ");
+    box.innerHTML = descBlockHtml("gb", id, d) + `
+      <h4>${files.length} 个文件
+        ${d.downloads != null ? `· Mod 总下载 ${fmtN(d.downloads)}` : ""}
+        ${ratings ? `· 分级：${esc(ratings)}` : ""}
+        · <a href="${esc(d.url)}" target="_blank" rel="noreferrer">官方页面</a>
+        ${files.length ? `<button class="btn xs ghost" data-copyall="${id}">复制全部链接</button>` : ""}
+      </h4>
+      ${files.length ? `<table class="ft"><thead><tr>
+          <th>文件名</th>
+          <th class="num" style="width:92px">大小</th>
+          <th style="width:78px">版本</th>
+          <th class="num" style="width:100px" title="按发布时间倒序（最新在前）">发布时间 ↓</th>
+          ${hasDesc ? `<th style="width:18%">说明</th>` : ""}
+          <th style="width:64px">安全</th>
+          <th class="num" style="width:198px">下载链接</th>
+        </tr></thead><tbody>
+        ${files.map(f => `<tr>
+          <td title="${esc(f.name)}">${esc(f.name)}</td>
+          <td class="num">${fmtSize(f.size)}</td>
+          <td title="${esc(f.version || "")}">${esc(f.version || "—")}</td>
+          <td class="num">${fmtPub(f)}</td>
+          ${hasDesc ? `<td class="dim" title="${esc(f.desc || "")}">${esc(f.desc || "")}</td>` : ""}
+          <td>${f.av === "clean" ? '<span class="ok-t">clean</span>' : esc(f.av || "—")}</td>
+          <td>
+            <div class="btnrow">
+              <button class="btn xs accent" data-gbdl="${esc(f.url)}" data-gbname="${esc(f.name)}" data-gbsize="${f.size || 0}" data-gbmod="${id}">下载</button>
+              <button class="btn xs" data-copy="${esc(f.url)}">复制</button>
+              <a class="btn xs ghost" href="${esc(f.url)}" data-openurl="${esc(f.url)}" target="_blank" rel="noreferrer">打开</a>
+            </div>
+          </td></tr>`).join("")}
+        </tbody></table>`
+        : `<div class="dim">该 Mod 当前没有任何可下载文件。</div>`}`;
+  } catch (e) {
+    box.innerHTML = `<div class="bad-t">加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+/* ---------------- 选择 ---------------- */
+function updateSelBar() {
+  const n = S.selected.size;
+  $("#selInfo").textContent = n ? `已选 ${n} 个 Mod` : "未选择";
+  $("#btnBatchDl").disabled = !n;
+  $("#btnCopySel").disabled = !n;
+  $("#btnExportSel").disabled = !n;
+}
+
+async function batchDownload(source) {
+  const ids = source === "nexus" ? [...NX.selected] : [...S.selected];
+  if (!ids.length) { toast("请先勾选要下载的 Mod", "warn"); return; }
+  try {
+    const r = await post("/api/downloads/batch", { game: S.game, source, ids });
+    if (r.ok === false) { toast(r.message || "批量下载失败", "err"); return; }
+    const bits = [`新加入 ${r.queued} 个`];
+    if (r.existing) bits.push(`已在队列 ${r.existing} 个`);
+    if (r.no_file) bits.push(`无文件 ${r.no_file} 个`);
+    if (r.failed) bits.push(`失败 ${r.failed} 个`);
+    toast(`批量下载：${bits.join("，")}`, (r.queued + r.existing) ? "ok" : "warn");
+  } catch (e) { toast("批量下载失败：" + e.message, "err"); }
+}
+$("#btnBatchDl").onclick = () => batchDownload("gb");
+$("#nxBatchDl").onclick = () => batchDownload("nexus");
+
+/* ---------------- 任务 ---------------- */
+function taskText(t) {
+  const base = t.message || "";
+  const extra = [];
+  if (t.state === "running" && t.eta_seconds != null) extra.push("预计剩余 " + fmtDur(t.eta_seconds));
+  if (t.state === "running" && t.rate) extra.push(`速率 ${t.rate} 个/秒`);
+  return `${t.label}：${base}` + (extra.length ? " · " + extra.join(" · ") : "");
+}
+
+function applyTask(t) {
+  const running = t.state === "running";
+  const idle = !t.state || t.state === "idle";
+  S.running = running;
+  $("#taskCard").classList.toggle("hidden", !running);
+  $("#btnStop").classList.toggle("hidden", !running);
+  if (!idle) $("#taskLabel").textContent = t.label || "任务";
+  const pct = t.total ? Math.min(100, Math.round(t.done / t.total * 100)) : 0;
+  $("#barFill").style.width = pct + "%";
+  $("#progressText").textContent = idle ? "" : taskText(t);
+  if (!running && S.timer) { clearInterval(S.timer); S.timer = null; }
+}
+
+async function refreshAll() {
+  await loadStats();
+  await loadMods();
+  try { await nxLoadSettings(); } catch (e) { /* Nexus 面板异常不阻塞主流程 */ }
+  if (SRC === "nexus") { try { await nxLoad(); } catch (e) { /* 忽略 */ } }
+  if (SRC === "modulus") { try { await mdLoadSettings(); await mdLoad(); } catch (e) { /* 忽略 */ } }
+  if (S.stats && S.stats.task && S.stats.task.state === "running") startPolling(true);
+  applyTask((S.stats && S.stats.task) || { state: "idle" });
+  if (S.stats.task && S.stats.task.state === "running") startPolling(true);   // 自动同步触发时界面跟进
+  renderChips();
+}
+
+function startPolling(expectTask) {
+  if (S.timer) return;
+  S.lastTaskState = expectTask ? "running" : "idle";
+  S.timer = setInterval(async () => {
+    try {
+      const st = await api("/api/stats?game=" + S.game);
+      S.stats = st;
+      const t = st.task || { state: "idle" };
+      const prev = S.running;
+      applyTask(t);
+      updateFetchEst();
+      // 任务从 running 变为结束（无论本页触发还是后台/外部触发）→ 一次性完整刷新
+      const was = S.lastTaskState === "running";
+      S.lastTaskState = t.state;
+      if (was && t.state !== "running" && t.state !== "idle") {
+        const failed = t.state === "failed";
+        toast(t.state === "done" ? "任务完成" : (t.message || "任务已结束"), failed ? "err" : "ok");
+        S.detailCache.clear(); NX.cache.clear();
+        await loadStats();
+        try { await nxLoadSettings(); } catch (e) { /* 忽略 */ }
+        if (SRC === "gb") await loadMods(); else if (SRC === "nexus") await nxLoad(); else { await mdLoadSettings(); await mdLoad(); }
+        renderChips();
+      }
+    } catch (e) { /* 网络抖动忽略 */ }
+  }, 1000);
+}
+
+/* ---------------- 抓取估算 ---------------- */
+function pendingGuess() {
+  const st = S.stats; if (!st) return 0;
+  return Math.max(0, (st.total_mods || 0) - (st.fetched_mods || 0));
+}
+function updateFetchEst() {
+  const gs = document.querySelectorAll(".fm-game:checked").length;
+  const noLimit = $("#fmNoLimit").checked;
+  const limit = parseInt($("#fmLimit").value || "200", 10);
+  $("#fmEst").textContent = gs
+    ? `已选 ${gs} 个游戏 · ${noLimit ? "每游戏不限量" : "每游戏最多 " + fmtN(limit) + " 个"}`
+    : "请至少选择一个游戏";
+}
+
+/* ---------------- 导出 ---------------- */
+function doExport(scope, format) {
+  if (scope === "ids" && !S.selected.size) { toast("请先勾选 Mod", "err"); return; }
+  const p = new URLSearchParams({ scope, format, game: S.game });
+  if (scope === "filter") {
+    p.set("q", S.q); p.set("char", S.char); p.set("sort", S.sort);
+    p.set("rated", S.rated); p.set("fetched", S.fetched);
+  }
+  if (scope === "ids") p.set("ids", [...S.selected].join(","));
+  downloadWithToken("/api/export?" + p.toString())
+    .then(() => toast("正在导出…已同时保存到 exports 目录", "ok"))
+    .catch((e) => toast("导出失败：" + e.message, "err"));
+}
+
+/* ---------------- 事件绑定 ---------------- */
+$("#btnSyncAll").onclick = async () => {
+  const games = [...document.querySelectorAll(".sync-game:checked")].map(x => x.value);
+  if (!games.length) { toast("请至少选择一个游戏", "err"); return; }
+  try { await post("/api/sync/all", { games }); toast(`开始同时同步 ${games.length} 个游戏…`, "ok"); document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open")); startPolling(true); }
+  catch (e) { toast(e.message, "err"); }
+};
+
+$("#fmStartAll").onclick = async () => {
+  const games = [...document.querySelectorAll(".fm-game:checked")].map(x => x.value);
+  if (!games.length) { toast("请至少选择一个游戏", "err"); return; }
+  const force = $("#fmForce").checked;
+  const noLimit = $("#fmNoLimit").checked;
+  const limit = noLimit ? null : (parseInt($("#fmLimit").value || "0", 10) || null);
+  try {
+    const r = await post("/api/links/all", { force, limit, games });
+    document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open"));
+    if (r.started) { toast(`已开始同时抓取 ${games.length} 个游戏，共 ${r.queued} 个 Mod 的下载链接`, "ok"); startPolling(true); }
+    else toast(r.message || "没有需要抓取的 Mod", "");
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#btnStop").onclick = async () => {
+  try { await post("/api/stop", {}); toast("正在停止，已抓取的进度会保留…"); }
+  catch (e) { toast(e.message, "err"); }
+};
+
+document.querySelectorAll("[data-exp]").forEach(el => el.addEventListener("click", () => {
+  const [scope, format] = el.dataset.exp.split("|");
+  doExport(scope, format);
+  document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open"));
+}));
+
+function copy(text, msg) {
+  const done = () => toast(msg || "已复制到剪贴板", "ok");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallback());
+  } else fallback();
+  function fallback() {
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败", "err"); }
+    ta.remove();
+  }
+}
+
+$("#btnSelPage").onclick = () => { S.items.forEach(m => S.selected.add(m.id)); renderTable(); updateFetchEst(); };
+$("#btnSelClear").onclick = () => { S.selected.clear(); renderTable(); updateFetchEst(); };
+$("#btnCopySel").onclick = async () => {
+  const ids = [...S.selected].join(",");
+  try {
+    const r = await fetch("/api/links.txt?ids=" + ids, { headers: withTok() });
+    const text = await r.text();
+    if (!text.trim()) { toast("所选 Mod 还没有抓取过链接，请先抓取", "err"); return; }
+    copy(text, "已复制所选 Mod 的全部下载链接");
+  } catch (e) { toast("复制失败：" + e.message, "err"); }
+};
+$("#btnExportSel").onclick = () => doExport("ids", "csv");
+
+/* 筛选器 */
+let qTimer = null;
+$("#inpQ").addEventListener("input", () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => { S.q = $("#inpQ").value.trim(); S.page = 1; saveFilters(); loadMods(); }, 400);
+});
+$("#selChar").onchange = () => { S.char = $("#selChar").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selSort").onchange = () => { S.sort = $("#selSort").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selRated").onchange = () => { S.rated = $("#selRated").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selFetched").onchange = () => { S.fetched = $("#selFetched").value; S.page = 1; saveFilters(); loadMods(); };
+$("#selFmt").onchange = () => { S.fmt = $("#selFmt").value; S.page = 1; saveFilters(); loadMods(); };
+
+/* 分页 */
+function goPage(p) {
+  const pages = Math.max(1, Math.ceil(S.total / S.perpage));
+  S.page = Math.min(Math.max(1, p), pages);
+  saveGameMemory();
+  loadMods();
+}
+
+/* 间隔设置 */
+$("#selInterval").onchange = () => { updateFetchEst(); };
+
+/* 抓取菜单可交互元素 */
+document.querySelectorAll('.fm-game').forEach(r => r.addEventListener("change", updateFetchEst));
+$("#fmNoLimit").addEventListener("change", updateFetchEst);
+$("#fmLimit").addEventListener("input", updateFetchEst);
+
+/* 下拉开关 */
+document.querySelectorAll(".dd").forEach(dd => {
+  const btn = dd.querySelector("[data-dd]");
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = dd.classList.contains("open");
+    document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open"));
+    if (!open) { dd.classList.add("open"); updateFetchEst(); }
+  });
+  dd.querySelector(".dd-panel").addEventListener("click", (e) => e.stopPropagation());
+});
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-openurl]");
+  if (el) { e.preventDefault(); openExt(el.getAttribute("data-openurl")); }
+});
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-nxcopy]");
+  if (el && !el.closest("#nxCardwrap, #modDetailBody")) copy(el.getAttribute("data-nxcopy"));
+});
+document.addEventListener("click", async (e) => {
+  const g = e.target.closest("[data-gbdl]");
+  if (g) {
+    try {
+      await post("/api/downloads/start", {
+        url: g.getAttribute("data-gbdl"),
+        name: g.getAttribute("data-gbname"),
+        size: parseInt(g.getAttribute("data-gbsize") || "0", 10) || 0,
+        mod_id: parseInt(g.getAttribute("data-gbmod") || "0", 10) || null,
+      });
+      toast("已开始下载，可在「下载管理」查看进度", "ok");
+    } catch (err) { toast("下载失败：" + err.message, "err"); }
+    return;
+  }
+  const cx = e.target.closest("[data-dlcancel]");
+  if (cx) {
+    post("/api/downloads/cancel", { id: cx.getAttribute("data-dlcancel") })
+      .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
+  const ps = e.target.closest("[data-dlpause]");
+  if (ps) {
+    post("/api/downloads/pause", { id: ps.getAttribute("data-dlpause") })
+      .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
+  const rs = e.target.closest("[data-dlresume]");
+  if (rs) {
+    post("/api/downloads/resume", { id: rs.getAttribute("data-dlresume") })
+      .then(() => renderDownloads()).catch((err) => toast("继续失败：" + err.message, "err"));
+    return;
+  }
+  const dlf = e.target.closest("[data-dldelfile]");
+  if (dlf) {
+    if (!confirm("删除记录并同时删除已下载的文件？")) return;
+    post("/api/downloads/delete", { id: dlf.getAttribute("data-dldelfile"), remove_file: true })
+      .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
+  const dl = e.target.closest("[data-dldel]");
+  if (dl) {
+    post("/api/downloads/delete", { id: dl.getAttribute("data-dldel") })
+      .then(() => renderDownloads()).catch(() => {});
+    return;
+  }
+  const el = e.target.closest("[data-desctoggle]");
+  if (el) {
+    const [src, id] = el.getAttribute("data-desctoggle").split(":");
+      const body = document.getElementById(`descbody-${src}-${id}`);
+      if (body) {
+        body.classList.toggle("hidden");
+        const openNow = !body.classList.contains("hidden");
+        if (openNow) DESC_OPEN.add(src + ":" + id); else DESC_OPEN.delete(src + ":" + id);
+        const btn = el.querySelector(".btn");
+        if (btn) btn.textContent = openNow ? "收起 ▴" : "展开 ▾";
+      }
+    return;
+  }
+  const tr = e.target.closest("[data-transdesc]");
+  if (tr) {
+    const [src, id] = tr.getAttribute("data-transdesc").split(":");
+    transDesc(src, parseInt(id), tr);
+  }
+});
+
+/* 图片加载失败时回退到存储地址（个别图可能缺少轻量档） */
+document.addEventListener("error", (e) => {
+  const el = e.target;
+  if (el && el.tagName === "IMG" && el.dataset && el.dataset.fallback &&
+      el.getAttribute("src") !== el.dataset.fallback) {
+    el.src = el.dataset.fallback;
+  }
+}, true);
+
+document.addEventListener("click", () => document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open")));
+
+/* ================= Nexus 模块 ================= */
+const NX = {
+  q: "", sort: "updated_desc", files: "all", adult: "all", char: "all", fmt: "",
+  page: 1, perpage: 100, total: 0, items: [],
+  selected: new Set(), expanded: new Set(), cache: new Map(), settings: null,
+  lastInboxTs: 0, inboxInit: false,
+};
+
+function rlRate(rate, key) {
+  if (!rate) return "";
+  const want = ("x-rl-" + key).toLowerCase();
+  for (const k in rate) { if (k.toLowerCase() === want) return rate[k]; }
+  return "";
+}
+
+function nxFillCharOptions() {
+  const sel = $("#nxChar"); if (!sel) return;
+  const st = (NX.settings && NX.settings.stats) || {};
+  const arr = (st.char_counts || []).slice();
+  const cur = NX.char || "all";
+  sel.innerHTML = `<option value="all">全部角色（${arr.length}）</option>` + buildCharOptions(arr);
+  const has = [...sel.options].some(o => o.value === cur);
+  sel.value = has ? cur : "all";
+  if (!has) NX.char = "all";
+}
+
+async function nxLoadSettings() {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  NX.settings = await api("/api/nexus/settings?game=" + _vg);
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+  nxFillCharOptions();
+  const s = NX.settings, st = s.stats || {};
+  $("#cntNx").textContent = st.total_mods ? `（${fmtN(st.total_mods)}）` : "";
+  const keyInfo = s.has_key
+    ? `已配置（${esc(s.key_hint || "")}${s.user ? " · " + esc(s.user) : ""}${s.is_premium ? " · Premium 会员" : " · 非会员"}）`
+    : "未配置（仅影响下载直链；列表与文件信息不受影响）";
+  const daily = rlRate(s.rate, "daily-remaining");
+  $("#nxStatus").innerHTML = [
+    `本地数据：${fmtN(st.total_mods)} 个 Mod ｜ 已抓文件信息 ${fmtN(st.files_fetched)} ｜ 文件 ${fmtN(st.total_files)}`,
+    `API Key：${s.has_key ? "已配置" : "未配置"}`,
+    `上次同步：${st.last_sync_ts ? new Date(st.last_sync_ts * 1000).toLocaleString("zh-CN") : "—"}`,
+  ].filter(Boolean).join("　｜　");
+  // 设置弹窗里的详情
+  const ks = $("#stKeyStatus");
+  if (ks) ks.innerHTML = `当前：${keyInfo}` + (daily !== "" ? `　｜　当日剩余配额：${daily}` : "");
+  // NXM 区块：仅当该游戏存在支持管理器下载的 Mod 时才显示（当前鸣潮不支持 → 自动隐藏）
+  const sec = $("#nxmSec");
+  if (sec) sec.classList.toggle("hidden", !s.nxm_usable);
+  const ns = $("#stNxmStatus");
+  if (ns) ns.innerHTML = s.nxm_usable
+    ? `已接入${s.nxm_registered ? "" : "（未注册处理器）"}：在 Nexus 网页点「Mod manager download」，直链会自动进入收件箱并复制到剪贴板`
+    : "未接入";
+  if (SRC === "nexus") renderChips();
+  updateNxEst();
+  await nxLoadInbox();
+}
+
+async function nxLoadInbox() {
+  const wrap = $("#nxInboxWrap"), list = $("#nxInboxList");
+  if (!wrap) return;
+  try {
+    const d = await api("/api/nexus/inbox");
+    const items = d.items || [];
+    if (!items.length) { wrap.classList.add("hidden"); NX.inboxInit = true; return; }
+    wrap.classList.remove("hidden");
+    list.innerHTML = items.map(it => `
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid #1a2130;font-size:12.5px">
+        <span class="dim">${new Date(it.ts * 1000).toLocaleTimeString("zh-CN")}</span>
+        <span>Mod ${it.mod_id} / 文件 ${it.file_id}</span>
+        ${it.ok
+          ? `<a class="btn xs ghost" href="${esc(it.link)}" data-openurl="${esc(it.link)}" target="_blank" rel="noreferrer">浏览器下载</a>
+             <button class="btn xs accent" data-nxcopy="${esc(it.link)}">复制直链</button>
+             ${it.copied ? '<span class="dim">已自动复制到剪贴板</span>' : ""}`
+          : `<span class="bad-t">${esc(String(it.message || "解析失败").slice(0, 90))}</span>
+             ${it.manual_url ? `<a class="btn xs ghost" href="${esc(it.manual_url)}" data-openurl="${esc(it.manual_url)}" target="_blank" rel="noreferrer">文件页</a>` : ""}`}
+      </div>`).join("");
+    const top = items[0].ts || 0;
+    if (top > NX.lastInboxTs) {
+      if (NX.inboxInit) {
+        toast(items[0].ok ? "收到新的下载直链（已复制到剪贴板）" : "nxm 请求处理失败，详见收件箱", items[0].ok ? "ok" : "err");
+      }
+      NX.lastInboxTs = top;
+    }
+    NX.inboxInit = true;
+  } catch (e) { /* 忽略网络抖动 */ }
+}
+
+function nxParams(extra) {
+  const p = new URLSearchParams({
+    game: S.game,
+    q: NX.q, sort: NX.sort, files: NX.files, adult: NX.adult, char: NX.char, fmt: NX.fmt || "",
+    page: NX.page, perpage: NX.perpage,
+  });
+  if (extra) for (const k in extra) p.set(k, extra[k]);
+  return p;
+}
+
+async function nxLoad(append = false) {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  if (append && !FAV_MODE) {
+    if (!NX.total || NX.items.length >= NX.total) return;
+    const p = nxParams(); p.set("page", String(NX.page + 1));
+    const d = await api("/api/nexus/mods?" + p.toString());
+    if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+    if (!d.items || !d.items.length) return;
+    NX.page += 1; NX.total = d.total; NX.items = NX.items.concat(d.items);
+    saveGameMemory();
+    nxRender(); nxRenderPager();
+    return;
+  }
+  let qs;
+  if (FAV_MODE) {
+    const ids = favNxIds();
+    if (!ids.length) { NX.total = 0; NX.items = []; nxRender(); nxRenderPager(); return; }
+    qs = nxParams({ ids: ids.join(",") }).toString();
+  } else { NX.page = 1; qs = nxParams().toString(); }
+  const d = await api("/api/nexus/mods?" + qs);
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+  NX.total = d.total; NX.items = d.items;
+  nxRender(); nxRenderPager();
+}
+
+function nxThumb(m) {
+  if (!m.thumb) return `<div class="ph">${m.adult ? "18+" : "无图"}</div>`;
+  return `<img loading="lazy" decoding="async" src="${esc(m.thumb)}" class="${m.adult && BLUR ? "blurred" : ""}"
+    data-thumb="${m.id}" data-big="${esc(m.picture || m.thumb)}" data-cap="${esc(m.name)}"
+    title="点击放大查看" alt="">`;
+}
+
+function nxStatusHtml(m) {
+  if (m.last_error && !m.files_fetched) return `<span class="badge bad">失败</span> <span class="dim">${esc((m.last_error || "").slice(0, 40))}</span>`;
+  if (m.files_fetched) {
+    return (m.file_count || 0) > 0 ? `<span class="badge ok">${m.file_count} 个文件</span>` : `<span class="badge warn">无文件</span>`;
+  }
+  return `<span class="badge">未抓取</span>`;
+}
+
+function nxRender() {
+  const box = $("#nxCardwrap");
+  if (!NX.items.length) {
+    box.innerHTML = "";
+    const e = $("#nxEmpty");
+    e.classList.remove("hidden");
+    e.innerHTML = FAV_MODE
+      ? `<div class="big">收藏夹还是空的</div>点击 Nexus Mod 卡片上的 ♡，收藏后就能在这里找到`
+      : ((NX.settings && NX.settings.stats.total_mods === 0)
+        ? `<div class="big">本地还没有 Nexus 数据</div>点击「① 同步 Nexus 列表」开始（约 10 秒）`
+        : `<div class="big">没有符合条件的 Mod</div>试试调整筛选条件`);
+    return;
+  }
+  $("#nxEmpty").classList.add("hidden");
+  box.innerHTML = NX.items.map(m => {
+    const checked = NX.selected.has(m.id) ? "checked" : "";
+    return `<article class="modcard ${checked ? "sel" : ""}" data-id="${m.id}">
+      <div class="mc-cover">${nxThumb(m)}
+        <label class="mc-cb" title="勾选用于批量操作"><input type="checkbox" data-nxcb="${m.id}" ${checked}></label>
+        ${m.version ? `<span class="mc-ver">v${esc(String(m.version).replace(/^v/i, ""))}</span>` : ""}
+      </div>
+      <div class="mc-body">
+        <a class="mc-name" href="${esc(m.url)}" data-openurl="${esc(m.url)}" target="_blank" rel="noreferrer" title="${esc(m.name)}">${esc(m.name)}</a>
+        <div class="mc-tags">
+          <span class="mc-tag role">${esc(m.category || "未分类")}</span>
+          ${m.char_tag ? `<span class="mc-tag">${esc(m.char_tag)}${charCn(m.char_tag) ? "（" + esc(charCn(m.char_tag)) + "）" : ""}</span>` : ""}
+          ${m.fmt_tag ? `<span class="mc-tag fmt">${esc(m.fmt_tag)}</span>` : ""}
+          ${m.adult ? `<span class="mc-tag r18">18+</span>` : ""}
+          <span class="mc-tag">${m.files_fetched ? `${m.file_count || 0} 个文件` : "未抓取"}</span>
+        </div>
+        <div class="mc-stats"><span>⬇ ${fmtN(m.downloads)}</span><span>★ ${fmtN(m.endorsements)}</span></div>
+        <div class="mc-actions">
+          <button class="mc-fav ${isFavNx(m.id) ? "faved" : ""}" data-nxfav="${m.id}" title="${isFavNx(m.id) ? "取消收藏" : "收藏"}">${isFavNx(m.id) ? "♥" : "♡"}</button>
+          <button class="mc-btn main" data-nxexp="${m.id}">详情</button>
+          ${m.files_fetched ? `<a class="mc-btn alt" href="${esc(m.url)}" data-openurl="${esc(m.url)}" target="_blank" rel="noreferrer">页面</a>` : `<button class="mc-btn alt" data-nxfetch="${m.id}">抓取</button>`}
+        </div>
+      </div>
+    </article>`;
+  }).join("");
+  nxUpdateSelBar();
+}
+
+function nxOpenModDetail(id) {
+  const m = NX.items.find(x => x.id === id) || {};
+  $("#modDetailTitle").textContent = m.name || "Nexus Mod 详情";
+  $("#modDetailBody").innerHTML = `<div class="files" id="nxfiles-${id}"><span class="dim">加载中…</span></div>`;
+  $("#modDetailModal").classList.remove("hidden"); syncBodyScrollLock();
+  nxLoadDetail(id);
+}
+
+function nxRenderPager() {
+  const el = $("#nxPgInfo"); if (!el) return;
+  el.textContent = `已加载 ${fmtN(NX.items.length)} / 共 ${fmtN(NX.total)} 条` + (NX.items.length < NX.total ? " · 继续往下滑加载" : "");
+}
+
+const NEXUS_DOMAINS = { wuwa: "wutheringwaves", zzz: "zenlesszonezero", nte: "ntenevernesstoeverness", silver: "silverpalace" };
+function syncNexusTabVisibility() {
+  const tab = document.querySelector('.tab[data-src="nexus"]');
+  if (!tab) return;
+  const ok = !!NEXUS_DOMAINS[S.game];
+  tab.style.display = ok ? "" : "none";
+  if (!ok && SRC === "nexus") document.querySelector('.tab[data-src="gb"]').click();
+}
+function nxManualUrl(mid, fid) {
+  return `https://www.nexusmods.com/${NEXUS_DOMAINS[S.game] || "wutheringwaves"}/mods/${mid}?tab=files&file_id=${fid}`;
+}
+
+async function nxLoadDetail(id) {
+  const box = document.getElementById("nxfiles-" + id);
+  if (!box) return;
+  try {
+    let d = NX.cache.get(id);
+    if (!d) { d = await api("/api/nexus/mods/" + id + "?game=" + S.game); NX.cache.set(id, d); }
+    const files = d.files || [];
+    if (!d.descLoaded && !d.descLoading) loadDesc("nx", id);   // 展开详情自动获取简介
+    if (!files.length) {
+      box.innerHTML = descBlockHtml("nx", id, d)
+        + `<div class="dim">该 Mod 暂无可列出的文件（或尚未抓取文件信息）。</div>`;
+      return;
+    }
+    const LIMIT = 200;
+    const shown = files.slice(0, LIMIT);
+    box.innerHTML = descBlockHtml("nx", id, d) + `
+      <h4>${files.length} 个文件 · <a href="${esc(d.url)}" data-openurl="${esc(d.url)}" target="_blank" rel="noreferrer">Mod 页面</a>
+        <button class="btn xs ghost" data-nxopenall="${id}">打开全部文件页（最多 10 个）</button>
+        <button class="btn xs ghost" data-nxcopyall="${id}">复制全部文件页链接</button>
+        ${files.length > LIMIT ? `<span class="dim">（列表仅显示前 ${LIMIT} 个，导出与复制包含全部）</span>` : ""}</h4>
+      <table class="ft"><thead><tr>
+          <th>文件名</th>
+          <th class="num" style="width:88px">大小</th>
+          <th style="width:78px">版本</th>
+          <th style="width:86px">分类</th>
+          <th class="num" style="width:82px">下载量</th>
+          <th class="num" style="width:100px" title="按发布时间倒序（最新在前）">发布时间 ↓</th>
+          <th class="num" style="width:230px">下载</th>
+        </tr></thead><tbody>
+        ${shown.map(f => `<tr>
+          <td title="${esc(f.name)}">${esc(f.name)}${f.desc ? `<div class="dim">${esc(String(f.desc).slice(0, 90))}</div>` : ""}</td>
+          <td class="num">${fmtSize(f.size)}</td>
+          <td>${esc(f.version || "—")}</td>
+          <td>${esc(f.category || "—")}</td>
+          <td class="num">${fmtN(f.downloads)}</td>
+          <td class="num">${fmtPub(f)}</td>
+          <td>
+            <div class="btnrow">
+              <button class="btn xs accent" data-nxdl="${id}:${f.id}">获取直链</button>
+              <a class="btn xs ghost" href="${esc(nxManualUrl(id, f.id))}" data-openurl="${esc(nxManualUrl(id, f.id))}" target="_blank" rel="noreferrer">文件页</a>
+              <span class="nxdl" id="nxdl-${id}-${f.id}"></span>
+            </div>
+          </td></tr>`).join("")}
+        </tbody></table>`;
+  } catch (e) {
+    box.innerHTML = `<div class="bad-t">加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function nxGetLink(mid, fid) {
+  const box = document.getElementById(`nxdl-${mid}-${fid}`);
+  if (!box) return;
+  box.innerHTML = '<span class="dim">获取中…</span>';
+  try {
+    const r = await api(`/api/nexus/download?mod_id=${mid}&file_id=${fid}&game=${S.game}`);
+    if (r.ok && r.links && r.links.length) {
+      const u = r.links[0].uri;
+      box.innerHTML = `<a class="btn xs accent" href="${esc(u)}" target="_blank" rel="noreferrer">下载</a>
+        <button class="btn xs ghost" data-nxcopy="${esc(u)}">复制直链</button>`;
+    } else {
+      box.innerHTML = `<span class="warn-t" style="font-size:12px">${esc(r.message || "无法获取直链")}</span>`
+        + `<span class="dim" style="font-size:12px">　已自动打开文件页</span>`;
+      if (r.manual_url) openExt(r.manual_url);
+    }
+  } catch (e) {
+    box.innerHTML = `<span class="bad-t" style="font-size:12px">${esc(e.message)}</span>`;
+  }
+}
+
+function nxUpdateSelBar() {
+  const n = NX.selected.size;
+  $("#nxSelInfo").textContent = n ? `已选 ${n} 个 Mod` : "未选择";
+  $("#nxBatchDl").disabled = !n;
+  $("#nxCopySel").disabled = !n;
+  $("#nxExportSel").disabled = !n;
+}
+
+function updateNxEst() {
+  const gs = document.querySelectorAll(".nx-fetch-game:checked").length;
+  $("#nxEst").textContent = gs ? `已选 ${gs} 个游戏` : "请至少选择一个游戏";
+}
+
+function nxGoPage(p) {
+  const pages = Math.max(1, Math.ceil(NX.total / NX.perpage));
+  NX.page = Math.min(Math.max(1, p), pages);
+  saveGameMemory();
+  nxLoad();
+}
+
+function nxExport(scope, format) {
+  if (scope === "ids" && !NX.selected.size) { toast("请先勾选 Mod", "err"); return; }
+  const p = new URLSearchParams({ scope, format, game: S.game });
+  if (scope === "filter") {
+    p.set("q", NX.q); p.set("sort", NX.sort); p.set("files", NX.files); p.set("adult", NX.adult);
+  }
+  if (scope === "ids") p.set("ids", [...NX.selected].join(","));
+  downloadWithToken("/api/nexus/export?" + p.toString())
+    .then(() => toast("正在导出…已同时保存到 exports 目录", "ok"))
+    .catch((e) => toast("导出失败：" + e.message, "err"));
+}
+
+/* ---------------- Nexus 事件绑定 ---------------- */
+$("#nxSyncAll").onclick = async () => {
+  const games = [...document.querySelectorAll(".nx-sync-game:checked")].map(x => x.value);
+  if (!games.length) { toast("请至少选择一个游戏", "err"); return; }
+  try { await post("/api/nexus/sync/all", { games }); toast(`开始同时同步 ${games.length} 个游戏 Nexus 列表…`, "ok"); document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open")); startPolling(true); }
+  catch (e) { toast(e.message, "err"); }
+};
+$("#nxStartAll").onclick = async () => {
+  const games = [...document.querySelectorAll(".nx-fetch-game:checked")].map(x => x.value);
+  if (!games.length) { toast("请至少选择一个游戏", "err"); return; }
+  try {
+    const r = await post("/api/nexus/files/all", { games, force: $("#nxForce").checked });
+    document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open"));
+    if (r.started) { toast(`已开始同时抓取 ${games.length} 个游戏，共 ${r.queued} 个 Mod 的文件信息`, "ok"); startPolling(true); }
+    else toast(r.message || "没有需要抓取的 Mod", "");
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#nxKeySave").onclick = async () => {
+  const k = $("#nxKey").value.trim();
+  if (!k) { toast("请输入 API Key（如需移除已保存的 Key，请点「清除」按钮）", "err"); return; }
+  try {
+    const r = await post("/api/nexus/key", { api_key: k });
+    toast(r.cleared ? "已清除 API Key"
+      : `验证成功：${r.user || ""}${r.is_premium ? "（Premium 会员）" : "（非会员，可获取文件信息与手动下载页）"}`, "ok");
+    $("#nxKey").value = "";
+    await nxLoadSettings();
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#nxKeyClear").onclick = async () => {
+  if (!window.confirm("确定要清除已保存的 Nexus API Key 吗？清除后将无法自动获取下载直链。")) return;
+  try { await post("/api/nexus/key", { api_key: "" }); toast("已清除 API Key", "ok"); await nxLoadSettings(); }
+  catch (e) { toast(e.message, "err"); }
+};
+document.querySelectorAll("[data-nexp]").forEach(el => el.addEventListener("click", () => {
+  const [scope, format] = el.dataset.nexp.split("|");
+  nxExport(scope, format);
+  document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open"));
+}));
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest || !e.target.closest("#nxCardwrap, #modDetailBody")) return;
+  const t = e.target;
+  const nxfav = t.closest("[data-nxfav]");
+  if (nxfav) { toggleNxFavorite(parseInt(nxfav.dataset.nxfav)); return; }
+  const fetchId = t.getAttribute("data-nxfetch");
+  if (fetchId) {
+    try {
+      const r = await post("/api/nexus/files", { mode: "ids", ids: [parseInt(fetchId)], game: S.game });
+      toast(r.started ? "已加入抓取队列（1 个）" : (r.message || "无需抓取"), r.started ? "ok" : "");
+      if (r.started) startPolling(true);
+    } catch (err) { toast(err.message, "err"); }
+    return;
+  }
+  const expId = t.getAttribute("data-nxexp");
+  if (expId) {
+    nxOpenModDetail(parseInt(expId));
+    return;
+  }
+  const dl = t.getAttribute("data-nxdl");
+  if (dl) { const [mid, fid] = dl.split(":").map(Number); nxGetLink(mid, fid); return; }
+  const cp = t.getAttribute("data-nxcopy");
+  if (cp) { copy(cp); return; }
+  const openAll = t.getAttribute("data-nxopenall");
+  if (openAll) {
+    const d = NX.cache.get(parseInt(openAll));
+    if (!d || !d.files || !d.files.length) { toast("请先抓取该 Mod 的文件信息", "err"); return; }
+    const list = d.files.slice(0, 10);
+    list.forEach((f) => openExt(nxManualUrl(d.id, f.id)));
+    toast(`正在浏览器中打开 ${list.length} 个文件页` + (d.files.length > 10 ? "（超过 10 个时仅打开前 10 个）" : ""), "ok");
+    return;
+  }
+  const cpa = t.getAttribute("data-nxcopyall");
+  if (cpa) {
+    const d = NX.cache.get(parseInt(cpa));
+    if (d && d.files) copy(d.files.map(f => nxManualUrl(d.id, f.id)).join("\n"), "已复制文件页链接");
+    return;
+  }
+  const cb = t.getAttribute("data-nxcb");
+  if (cb) {
+    const id = parseInt(cb);
+    t.checked ? NX.selected.add(id) : NX.selected.delete(id);
+    nxUpdateSelBar(); updateNxEst();
+    return;
+  }
+  // 行内空白点击：与点「详情」等效（展开/收起详情面板）
+  const row = t.closest("tr[data-id]");
+  if (row && !t.closest("a") && !t.closest("img[data-big]") && t.tagName !== "INPUT") {
+    const expBtn = row.querySelector('[data-nxexp]');
+    if (expBtn) expBtn.click();
+    return;
+  }
+});
+$("#nxSelPage").onclick = () => { NX.items.forEach(m => NX.selected.add(m.id)); nxRender(); updateNxEst(); };
+$("#nxSelClear").onclick = () => { NX.selected.clear(); nxRender(); updateNxEst(); };
+$("#nxCopySel").onclick = async () => {
+  try {
+    const r = await fetch("/api/nexus/links.txt?ids=" + [...NX.selected].join(",") + "&game=" + S.game, { headers: withTok() });
+    const text = await r.text();
+    if (!text.trim()) { toast("所选 Mod 还没有文件信息，请先抓取", "err"); return; }
+    copy(text, "已复制所选 Mod 的文件页链接");
+  } catch (e) { toast("复制失败：" + e.message, "err"); }
+};
+$("#nxExportSel").onclick = () => nxExport("ids", "csv");
+
+let nxqTimer = null;
+$("#nxQ").addEventListener("input", () => {
+  clearTimeout(nxqTimer);
+  nxqTimer = setTimeout(() => { NX.q = $("#nxQ").value.trim(); NX.page = 1; nxLoad(); }, 400);
+});
+$("#nxSort").onchange = () => { NX.sort = $("#nxSort").value; NX.page = 1; nxLoad(); };
+$("#nxFiles").onchange = () => { NX.files = $("#nxFiles").value; NX.page = 1; nxLoad(); };
+$("#nxFmt").onchange = () => { NX.fmt = $("#nxFmt").value; NX.page = 1; nxLoad(); };
+$("#nxAdult").onchange = () => { NX.adult = $("#nxAdult").value; NX.page = 1; nxLoad(); };
+$("#nxChar").onchange = () => { NX.char = $("#nxChar").value; NX.page = 1; nxLoad(); };
+document.querySelectorAll(".nx-fetch-game").forEach(r => r.addEventListener("change", updateNxEst));
+
+/* ---------------- 模序 Modulus ---------------- */
+const MD = { q: "", char: "all", sort: "updated_desc", mode: "all", page: 1, perpage: 100, total: 0, items: [], stats: null };
+function mdModeLabel(v) { return v === "d3d" ? "3Dmigoto（3dm）" : (v === "pak" ? "pak" : (v || "未标注")); }
+function mdParams(extra) {
+  const p = new URLSearchParams({ game: S.game, q: MD.q, sort: MD.sort, char: MD.char, mode: MD.mode, page: MD.page, perpage: MD.perpage });
+  if (extra) for (const k in extra) p.set(k, extra[k]);
+  return p;
+}
+async function mdLoadSettings() {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  try { MD.stats = await api("/api/modulus/stats?game=" + encodeURIComponent(_vg)); } catch (e) { MD.stats = null; }
+  if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+  const st = MD.stats || {};
+  const ce = $("#cntMd"); if (ce) ce.textContent = "";
+  const sel = $("#mdChar");
+  if (sel) {
+    const cur = MD.char;
+    sel.innerHTML = `<option value="all">全部角色（${(st.char_counts || []).length}）</option>` + buildCharOptions(st.char_counts || []);
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur; else { sel.value = "all"; MD.char = "all"; }
+  }
+  renderChips();
+}
+async function mdLoad(append = false) {
+  const _vseq = VIEW_SEQ, _vg = S.game;
+  try {
+    if (append) {
+      if (!MD.total || MD.items.length >= MD.total) return;
+      const p = mdParams(); p.set("page", String(MD.page + 1));
+      const d = await api("/api/modulus/mods?" + p.toString());
+      if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+      if (d.items && d.items.length) { MD.page = d.page; MD.total = d.total; MD.items = MD.items.concat(d.items); mdRender(); }
+      return;
+    }
+    MD.page = 1;
+    const d = await api("/api/modulus/mods?" + mdParams().toString());
+    if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+    MD.total = d.total; MD.items = d.items; mdRender();
+  } catch (e) { if (_vseq === VIEW_SEQ && _vg === S.game) toast("模序加载失败：" + e.message, "err"); }
+}
+function mdRender() {
+  const box = $("#mdCardwrap"), empty = $("#mdEmpty"), info = $("#mdPgInfo");
+  if (!MD.items.length) {
+    box.innerHTML = "";
+    if (empty) { empty.classList.remove("hidden"); empty.innerHTML = (MD.stats && MD.stats.total_mods === 0) ? `<div class="big">本地还没有模序数据</div>点击上方「① 同步模序 Mod 列表」开始` : `<div class="big">没有符合条件的 Mod</div>试试调整筛选条件`; }
+    if (info) info.textContent = "—";
+    return;
+  }
+  if (empty) empty.classList.add("hidden");
+  box.innerHTML = MD.items.map(m => `<article class="modcard" data-mdid="${m.id}">
+    <div class="mc-cover">${m.image_url ? `<img loading="lazy" decoding="async" src="/api/thumb/${m.id}?s=530&v=3&src=modulus&game=${encodeURIComponent(S.game)}" class="${m.is_nsfw && BLUR ? 'blurred' : ''}" data-big="https://modulus.top/api/mods/${m.id}/image-preview/0" data-cap="${esc(m.name)}" title="点击放大查看" alt="">` : `<div class="ph">${m.is_nsfw ? "18+" : "无图"}</div>`}
+      ${m.is_nsfw ? '<span class="mc-hot">18+</span>' : ''}
+      ${m.version ? `<span class="mc-ver">v${esc(String(m.version).replace(/^v/i, ""))}</span>` : ''}
+    </div>
+    <div class="mc-body">
+      <a class="mc-name" href="${esc(m.web_url)}" data-openurl="${esc(m.web_url)}" target="_blank" rel="noreferrer" title="${esc(m.name)}">${esc(m.name)}</a>
+      <div class="mc-tags"><span class="mc-tag role">${esc(m.character_name || '未分类')}</span><span class="mc-tag fmt">${esc(mdModeLabel(m.mod_mode))}</span>${m.is_nsfw ? '<span class="mc-tag r18">18+</span>' : ''}</div>
+      <div class="dim" style="font-size:11px">作者：${esc(m.author || '—')} · ⬇ ${fmtN(m.downloads || 0)} · ${esc((m.updated_at || '').slice(0, 10))}</div>
+      ${m.description_short ? `<div class="dim" style="font-size:11px;margin-top:4px">${esc(String(m.description_short).replace(/\s+/g, ' ').slice(0, 90))}…</div>` : ''}
+      <div class="mc-actions">
+        <button class="mc-btn main" data-mddl="${m.id}">下载</button>
+        <button class="mc-btn alt" data-mddetail="${m.id}">详情</button>
+        ${m.download_url ? `<a class="mc-btn alt" href="${esc(m.download_url)}" data-openurl="${esc(m.download_url)}" target="_blank" rel="noreferrer">百度网盘</a>` : ''}
+        <a class="mc-btn alt" href="${esc(m.web_url)}" data-openurl="${esc(m.web_url)}" target="_blank" rel="noreferrer">页面</a>
+      </div>
+    </div>
+  </article>`).join("");
+  if (info) info.textContent = `已加载 ${fmtN(MD.items.length)} / 共 ${fmtN(MD.total)} 条` + (MD.items.length < MD.total ? " · 继续往下滑加载" : "");
+}
+async function mdOpenDetail(id) {
+  const m = MD.items.find(x => x.id === id) || {};
+  $("#modDetailTitle").textContent = m.name || "模序 Mod 详情";
+  $("#modDetailBody").innerHTML = `<span class="dim">加载中…</span>`;
+  $("#modDetailModal").classList.remove("hidden"); syncBodyScrollLock();
+  try {
+    const d = await api("/api/modulus/mods/" + id + "?game=" + encodeURIComponent(S.game));
+    const info = [d.character_name ? "角色：" + esc(d.character_name) : "", d.author ? "作者：" + esc(d.author) : "", d.version ? "版本：" + esc(d.version) : ""].filter(Boolean).join(" · ");
+    $("#modDetailBody").innerHTML = `<div class="dim" style="font-size:12px;margin-bottom:8px">${info}</div>
+      <div class="descbox"><div class="desctext" style="font-size:12.5px;line-height:1.7;white-space:pre-wrap">${esc(d.description || "暂无简介")}</div></div>
+      <div style="margin-top:10px"><a class="btn xs ghost" href="${esc(d.web_url || m.web_url || '')}" data-openurl="${esc(d.web_url || m.web_url || '')}" target="_blank" rel="noreferrer">打开模序页面 ↗</a></div>`;
+  } catch (e) { $("#modDetailBody").textContent = "简介加载失败：" + e.message; }
+}
+$("#mdCardwrap").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mddetail]"); if (!b) return;
+  mdOpenDetail(Number(b.getAttribute("data-mddetail")));
+});
+let _mdPendingDl = null;
+function mdOpenLogin() {
+  const det = document.querySelector("#advSettings"); if (det) det.open = true;
+  document.querySelector('.snav[data-snav="settings"]').click();
+  setTimeout(() => { const el = $("#mdLoginUser"); if (el) el.focus(); const st = $("#stMdAccount"); if (st) st.scrollIntoView({ block: "center" }); }, 300);
+}
+async function mdDoDownload(m) {
+  // 下载优先级：模序账号直链 → 夸克网盘 → 百度网盘
+  if (m.has_direct) {
+    try {
+      const r = await post("/api/modulus/install-url", { id: m.id, game: S.game, modMode: m.mod_mode || "" });
+      if (r && r.ok && r.url) {
+        await post("/api/downloads/start", { url: r.url, name: r.file_name || (m.name + ".zip") });
+        toast("已开始直链下载，可在「下载管理」查看进度", "ok"); return;
+      }
+      if (r && r.code === "LOGIN_REQUIRED") { _mdPendingDl = m.id; toast("请先登录模序账号，登录后自动继续直链下载", "warn"); mdOpenLogin(); return; }
+    } catch (err) { /* 直链失败 → 继续走网盘 */ }
+  }
+  if (m.quark_url) { openExt(m.quark_url); toast("已打开夸克网盘下载链接", "ok"); return; }
+  if (m.download_url) { openExt(m.download_url); toast("已打开百度网盘下载链接", "ok"); return; }
+  if (m.has_direct) { toast("直链需登录模序账号，请到模序页面下载", "warn"); openExt(m.web_url); return; }
+  toast("该 Mod 暂无可用的下载链接", "warn");
+}
+$("#mdCardwrap").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-mddl]"); if (!b) return;
+  const m = MD.items.find(x => x.id === Number(b.getAttribute("data-mddl"))); if (!m) return;
+  await mdDoDownload(m);
+});
+async function mdAccountRefresh() {
+  try {
+    const r = await api("/api/modulus/account");
+    const el = $("#stMdAccount");
+    if (el) el.textContent = r.logged_in ? ("已登录：" + (r.username || "模序账号") + "（可申请官方直链）") : (r.expired ? "登录已过期，请重新登录" : "未登录");
+    return r;
+  } catch (e) { const el = $("#stMdAccount"); if (el) el.textContent = "读取登录状态失败"; }
+}
+$("#mdLoginBtn").onclick = async () => {
+  const u = $("#mdLoginUser").value.trim(), pw = $("#mdLoginPass").value;
+  if (!u || !pw) { toast("请输入模序用户名和密码", "err"); return; }
+  try {
+    const r = await post("/api/modulus/login", { username: u, password: pw });
+    $("#mdLoginPass").value = "";
+    toast("模序登录成功：" + (r.username || u), "ok"); await mdAccountRefresh();
+    if (_mdPendingDl) { const id = _mdPendingDl; _mdPendingDl = null; const m = MD.items.find(x => x.id === id); if (m) await mdDoDownload(m); }
+  } catch (e) { toast("模序登录失败：" + e.message, "err"); }
+};
+$("#mdLogoutBtn").onclick = async () => {
+  try { await post("/api/modulus/logout", {}); toast("已退出模序账号", "ok"); await mdAccountRefresh(); } catch (e) { toast(e.message, "err"); }
+};
+$("#mdQ").addEventListener("input", () => { clearTimeout(window._mdqTimer); window._mdqTimer = setTimeout(() => { MD.q = $("#mdQ").value.trim(); MD.page = 1; mdLoad(); }, 400); });
+$("#mdSort").onchange = () => { MD.sort = $("#mdSort").value; MD.page = 1; mdLoad(); };
+$("#mdChar").onchange = () => { MD.char = $("#mdChar").value; MD.page = 1; mdLoad(); };
+$("#mdMode").onchange = () => { MD.mode = $("#mdMode").value; MD.page = 1; mdLoad(); };
+$("#mdSyncAll").onclick = async () => {
+  const games = [...document.querySelectorAll(".md-sync-game:checked")].map(x => x.value);
+  if (!games.length) { toast("请至少选择一个游戏", "err"); return; }
+  try {
+    await post("/api/modulus/sync", { games });
+    toast(`开始同时同步 ${games.length} 个游戏的模序 Mod 列表…`, "ok");
+    document.querySelectorAll(".dd.open").forEach(x => x.classList.remove("open"));
+    startPolling(true);
+  } catch (e) { toast(e.message, "err"); }
+};
+
+/* ---------------- 数据源切换 ---------------- */
+document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", async () => {
+  const _vseq = ++VIEW_SEQ;
+  if (SRC !== tab.dataset.src) saveGameMemory();
+  SRC = tab.dataset.src;
+  saveGameMemory();
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === tab));
+  $("#wrapGb").classList.toggle("hidden", SRC !== "gb");
+  $("#wrapNexus").classList.toggle("hidden", SRC !== "nexus");
+  $("#wrapModulus").classList.toggle("hidden", SRC !== "modulus");
+  renderChips();
+  if (SRC === "nexus") {
+    try { await nxLoadSettings(); if (_vseq !== VIEW_SEQ) return; await nxLoad(); }
+    catch (e) { toast("Nexus 加载失败：" + e.message, "err"); }
+  } else if (SRC === "modulus") {
+    try { await mdLoadSettings(); if (_vseq !== VIEW_SEQ) return; await mdLoad(); }
+    catch (e) { toast("模序加载失败：" + e.message, "err"); }
+  } else {
+    const mm = GAME_MEMORY[S.game] || {}; S.page = Math.max(1, parseInt(mm.gbPage || 1, 10) || 1);
+    try { await loadMods(); } catch (e) { toast(e.message, "err"); }
+  }
+}));
+
+/* ---------------- 侧栏导航 / 页面切换 ---------------- */
+let PAGE_VIEW = "market", PAGE_BACK = "market";
+function setPageView(k) {
+  VIEW_SEQ++;
+  PAGE_VIEW = k;
+  const special = (k === "dl" || k === "settings");
+  FAV_MODE = (k === "favorites");
+  document.querySelectorAll(".snav").forEach(x => x.classList.toggle("active",
+    x.dataset.snav === (k === "favorites" ? "favorites" : (k === "dl" ? "dl" : (k === "settings" ? "settings" : "market")))));
+  document.querySelector(".main>header h1").textContent =
+    k === "dl" ? "下载管理" : k === "settings" ? "系统设置" : k === "favorites" ? "我的收藏" : "MOD";
+  const sub = document.querySelector(".main>header .sub"); if (sub) sub.style.display = special ? "none" : "";
+  const chips = document.querySelector("#statChips"); if (chips) chips.style.display = special ? "none" : "";
+  for (const sel of ["#gameRow", ".tabbar", "#taskCard", "footer"]) {
+    const el = document.querySelector(sel); if (el) el.style.display = special ? "none" : "";
+  }
+  if (special) { $("#wrapGb").classList.add("hidden"); $("#wrapNexus").classList.add("hidden"); $("#wrapModulus").classList.add("hidden"); }
+  else { $("#wrapGb").classList.toggle("hidden", SRC !== "gb"); $("#wrapNexus").classList.toggle("hidden", SRC !== "nexus"); $("#wrapModulus").classList.toggle("hidden", SRC !== "modulus"); }
+  $("#dlPage").classList.toggle("hidden", k !== "dl");
+  $("#settingsModal").classList.toggle("hidden", k !== "settings");
+}
+document.querySelectorAll(".snav").forEach(a => a.addEventListener("click", () => {
+  const k = a.dataset.snav;
+  if (k === "dl") { PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market"); setPageView("dl"); renderDownloads(); window.scrollTo({top:0}); return; }
+  if (k === "settings") { PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market"); setPageView("settings"); openSettings(); window.scrollTo({top:0}); return; }
+  setPageView(k === "favorites" ? "favorites" : "market");
+  S.page = 1; NX.page = 1;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (SRC === "nexus") nxLoad().catch(e => toast(e.message, "err"));
+  else if (SRC === "modulus") { mdLoadSettings(); mdLoad(); }
+  else loadMods().catch(e => toast(e.message, "err"));
+}));
+
+/* ---------------- 游戏切换 ---------------- */
+document.querySelectorAll(".gtab").forEach(btn => btn.addEventListener("click", async () => {
+  const g = btn.dataset.game;
+  if (g === S.game) return;
+  const _vseq = ++VIEW_SEQ;
+  saveGameMemory(S.game);
+  const mem = GAME_MEMORY[g] || {};
+  S.game = g; S.char = "all"; S.q = ""; S.fmt = ""; S.selected.clear();
+  NX.char = "all"; if ($("#nxChar")) $("#nxChar").value = "all";
+  NX.fmt = ""; if ($("#nxFmt")) $("#nxFmt").value = "";
+  MD.q = ""; MD.char = "all"; MD.sort = "updated_desc"; MD.mode = "all"; MD.page = 1;
+  if ($("#mdQ")) $("#mdQ").value = ""; if ($("#mdChar")) $("#mdChar").value = "all";
+  if ($("#mdSort")) $("#mdSort").value = "updated_desc"; if ($("#mdMode")) $("#mdMode").value = "all";
+  applyGameMemoryUI(g);
+  syncNexusTabVisibility();
+  if ($("#inpQ")) $("#inpQ").value = "";
+  if ($("#selFmt")) $("#selFmt").value = "";
+  syncFmtFilterVisibility();
+  saveFilters();
+  document.querySelectorAll(".gtab").forEach(x => x.classList.toggle("active", x === btn));
+  try { updateFavUI(); await loadStats();
+    if (_vseq !== VIEW_SEQ) return;
+    if (SRC === "nexus") {
+      NX.cache.clear(); NX.selected.clear(); NX.expanded.clear();
+      try { await nxLoadSettings(); } catch (e) {}
+      if (_vseq !== VIEW_SEQ) return;
+      await nxLoad();
+    } else if (SRC === "modulus") {
+      await mdLoadSettings(); if (_vseq !== VIEW_SEQ) return; await mdLoad();
+    } else { await loadMods(); }
+    if (_vseq !== VIEW_SEQ) return;
+    requestAnimationFrame(() => window.scrollTo(0, Number(mem.scrollY) || 0));
+  } catch (e) { toast(e.message, "err"); }
+}));
+
+/* ---------------- 模糊开关 ---------------- */
+
+
+/* ---------------- 设置弹窗 ---------------- */
+let _settingsDirty = false;
+function setSettingsDirty(v) {
+  _settingsDirty = !!v;
+  const el = $("#settingsDirty"), btn = $("#settingsSaveAll");
+  if (el) { el.textContent = _settingsDirty ? "有未保存的修改" : "已保存"; el.style.color = _settingsDirty ? "var(--warn)" : "var(--dim)"; }
+  if (btn) btn.disabled = !_settingsDirty;
+}
+async function saveAllSettings() {
+  const btn = $("#settingsSaveAll");
+  try {
+    const dir = $("#setDlDir").value.trim();
+    if (dir && !/^([A-Za-z]:[\\/]|\\\\)/.test(dir)) throw new Error("下载目录必须是绝对路径");
+    const payload = {
+      min_interval: parseFloat($("#selInterval").value) || 1,
+      blur_sensitive: $("#chkBlur").checked ? 1 : 0,
+      auto_sync_daily: $("#chkAutoSync").checked,
+      fetch_threads: Math.max(0, Math.min(10, parseInt($("#setThreads").value || "0", 10) || 0)),
+      download_dir: dir,
+      dl_rate_limit: Math.max(0, parseInt($("#setDlRate").value || "0", 10) || 0),
+      dl_route: $("#setDlRoute").value,
+      dl_proxy_url: $("#setDlProxy").value.trim(),
+      dl_max_concurrent: parseInt($("#setDlMax").value || "3", 10) || 0,
+    };
+    const ub = $("#updSettingBlock"); if (ub && ub.style.display !== "none") payload.update_url = $("#setUpdateUrl").value.trim();
+    btn.disabled = true; btn.textContent = "保存中…";
+    const r = await post("/api/settings", payload);
+    BLUR = !!payload.blur_sensitive;
+    $("#setThreads").value = payload.fetch_threads;
+    if (r && r.dl_rate_limit_kb != null) $("#setDlRate").value = r.dl_rate_limit_kb;
+    await loadStats();
+    renderTable(); nxRender();
+    setSettingsDirty(false);
+    toast("设置已保存", "ok");
+  } catch (e) { toast(e.message, "err"); }
+  finally { btn.disabled = !_settingsDirty; btn.textContent = "保存设置"; }
+}
+function openSettings() {
+  $("#settingsModal").classList.remove("hidden");
+  const _sc = document.querySelector("#settingsModal .modal-card"); if (_sc) _sc.scrollTop = 0;
+  setSettingsDirty(false);
+  nxLoadSettings().catch(() => {});
+  mdAccountRefresh().catch(() => {});
+  api("/api/health").then(h => { const el = $("#setVersion"); if (el) el.textContent = "版本：" + (h.version || "—"); }).catch(() => {});
+  (() => { const vs = $("#setVersionStatus"); if (vs) vs.textContent = ""; })();
+  api("/api/downloads").then(d => {
+    const i = $("#setDlDir");
+    if (i && !i.value && Date.now() - (window._dlDirTouchTs || 0) > 60000) i.value = d.dir || "";
+    const r = $("#setDlRate");
+    if (r && d.rate_limit_kb != null && !r.value) r.value = d.rate_limit_kb || 0;
+    const rs = $("#setDlRoute"); if (rs && d.route) rs.value = d.route;
+    const pu = $("#setDlProxy"); if (pu && !pu.value && d.proxy_url) pu.value = d.proxy_url;
+    const mx = $("#setDlMax"); if (mx && d.max_concurrent != null) mx.value = String(d.max_concurrent);
+  }).catch(() => {});
+}
+$("#settingsSaveAll").onclick = saveAllSettings;
+$("#settingsModal").addEventListener("input", () => setSettingsDirty(true));
+$("#settingsModal").addEventListener("change", () => setSettingsDirty(true));
+$("#setDlDirSave").onclick = async () => {
+  try {
+    await post("/api/settings", { download_dir: $("#setDlDir").value.trim() });
+    toast("下载目录已保存", "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#setDlRateSave").onclick = async () => {
+  try {
+    const kb = Math.max(0, parseInt($("#setDlRate").value || "0", 10) || 0);
+    const r = await post("/api/settings", { dl_rate_limit: kb });
+    toast(kb ? `已限速 ${kb} KB/s` : "已取消限速", "ok");
+    if (r && r.dl_rate_limit_kb != null) $("#setDlRate").value = r.dl_rate_limit_kb;
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#setDlProxySave").onclick = async () => {
+  try {
+    const v = $("#setDlProxy").value.trim();
+    await post("/api/settings", { dl_proxy_url: v });
+    toast(v ? ("代理已设为 " + v) : "已清除代理（改用系统代理）", "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#setDlRouteSave").onclick = async () => {
+  try {
+    const v = $("#setDlRoute").value;
+    await post("/api/settings", { dl_route: v });
+    toast(v === "auto" ? "已设为自动选线" : (v === "proxy" ? "已设为只用系统代理" : "已设为只用直连"), "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+
+$("#setThreadsSave").onclick = async () => {
+  try {
+    const v = Math.max(0, Math.min(10, parseInt($("#setThreads").value || "0", 10) || 0));
+    await post("/api/settings", { fetch_threads: v });
+    $("#setThreads").value = v;
+    toast(v === 0 ? "已切换为自动探测最优线程数" : `抓取并发线程数已设为 ${v}`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+async function checkUpdate(auto) {
+  try {
+    const r = await api("/api/update/check");
+    const bar = $("#updBar"), hint = $("#updHint"), vst = $("#setVersionStatus");
+    if (!r.configured) {
+      if (hint) hint.textContent = "未配置更新清单地址";
+      if (vst) vst.textContent = "未配置更新源";
+      if (!auto) toast("未配置更新清单地址（在上方填写并保存后生效）", "warn");
+      return;
+    }
+    if (r.error) {
+      if (hint) hint.textContent = `检查失败：${r.error}`;
+      if (vst) vst.textContent = "检查失败";
+      if (!auto) toast("检查更新失败：" + r.error, "err");
+      return;
+    }
+    if (r.newer) {
+      if (vst) vst.textContent = `发现新版本 ${r.latest}`;
+      $("#updText").textContent = `发现新版本 ${r.latest}（当前 ${r.current}）${r.notes ? "：" + r.notes : ""}`;
+      $("#updBtn").onclick = async () => {
+        try {
+          await post("/api/downloads/start", { url: r.url, name: `MODXZ-安装程序-v${r.latest}.exe` });
+          toast("新版本安装包已加入下载队列，完成后打开下载文件夹运行安装", "ok");
+          openDlModal();
+        } catch (e) { toast(e.message, "err"); }
+      };
+      bar.classList.remove("hidden");
+      if (hint) hint.textContent = `线上最新 ${r.latest}`;
+    } else {
+      bar.classList.add("hidden");
+      if (hint) hint.textContent = `已是最新版本（${r.current}）`;
+      if (vst) vst.textContent = "已是最新版本";
+      if (!auto) toast(`已是最新版本（${r.current}）`, "ok");
+    }
+  } catch (e) { if (!auto) toast(e.message, "err"); }
+}
+$("#updClose").onclick = () => { clearInterval(_updCountdown); $("#updBar").classList.add("hidden"); };
+$("#setUpdateSave").onclick = async () => {
+  try {
+    await post("/api/settings", { update_url: $("#setUpdateUrl").value.trim() });
+    toast("更新清单地址已保存", "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#btnCheckUpd").onclick = () => checkUpdate(false);
+$("#btnCheckVersion").onclick = async () => {
+  const b = $("#btnCheckVersion"), st = $("#setVersionStatus");
+  if (b.disabled) return;
+  b.disabled = true;
+  if (st) st.textContent = "检查中…";
+  try { await checkUpdate(false); } finally { b.disabled = false; }
+};
+let _pickTarget = null;   // 当前要填的输入框
+async function browseFolder(targetId) {
+  _pickTarget = targetId;
+  try {
+    const init = encodeURIComponent($(targetId).value.trim());
+    const r = await post("/api/pick_folder", { init }, 300000);   // 原生对话框（阻塞至选择完成）
+    if (r && r.path) {
+      $(targetId).value = r.path;
+      if (targetId === "#setDlDir") {
+        window._dlDirTouchTs = Date.now();
+        try { await post("/api/settings", { download_dir: r.path }); } catch (e) {}
+      }
+      toast(`已选择并保存：${r.path}`, "ok");
+      return;
+    }
+    if (r && r.path === "" && !r.unsupported) return;   // 用户取消
+  } catch (e) { /* 原生方式不可用 → 走浏览器选择器兜底 */ }
+  const inp = $("#dirPicker");
+  inp.value = "";
+  inp.click();            // 兜底：浏览器文件夹选择器（空文件夹场景受限）
+}
+$("#dirPicker").addEventListener("change", async () => {
+  const files = Array.from($("#dirPicker").files || []);
+  if (!files.length || !_pickTarget) return;
+  const folderName = (files[0].webkitRelativePath || "").split("/")[0];
+  if (!folderName) return;
+  const box = $(_pickTarget);
+  box.value = folderName;                       // 先占位
+  toast(`正在定位「${folderName}」的完整路径…`, "");
+  try {
+    const fl = files.slice(0, 150).map(f => ({ p: f.webkitRelativePath || "", s: f.size || 0 }));
+    const r = await post("/api/resolve_folder", { name: folderName, files: fl }, 90);
+    const ms = r.matches || [];
+    if (ms.length === 1) {
+      box.value = ms[0];
+      if (_pickTarget === "#setDlDir") {
+        window._dlDirTouchTs = Date.now();
+        try { await post("/api/settings", { download_dir: ms[0] }); } catch (e) {}
+      }
+      toast(`已定位并保存：${ms[0]}`, "ok");
+    } else if (ms.length > 1) {
+      box.value = ms[0];
+      toast(`找到 ${ms.length} 个同名文件夹，已填第一个：${ms[0]}（其余 ${ms.slice(1).join("；")}）`, "warn");
+    } else {
+      toast(`无法自动定位「${folderName}」的绝对路径，请手动粘贴完整路径`, "warn");
+    }
+  } catch (e) { toast(e.message, "err"); }
+});
+$("#btnBrowseDlDir").onclick = () => { window._dlDirTouchTs = Date.now(); browseFolder("#setDlDir"); };
+$("#btnQuit").onclick = () => {
+  if (!confirm("确定退出 MODXZ 吗？\n\n后台服务会一并停止（快捷方式可随时重新打开）。")) return;
+  const b = $("#btnQuit"); b.disabled = true; b.textContent = "⏻ 正在退出…";
+  const done = () => { try { window.close(); } catch (e) {} };
+  post("/api/shutdown", {}).catch(() => {}).finally(done);
+  setTimeout(done, 1500);
+};
+function closeSettings() { setPageView(PAGE_BACK || "market"); }
+$("#settingsClose").addEventListener("click", closeSettings);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!$("#imgModal").classList.contains("hidden")) { $("#imgModal").classList.add("hidden"); syncBodyScrollLock(); return; }
+    if (!$("#modDetailModal").classList.contains("hidden")) { closeModDetail(); return; }
+    if (!$("#settingsModal").classList.contains("hidden")) { closeSettings(); return; }
+    if (!$("#dlPage").classList.contains("hidden")) { $("#dlClose").click(); return; }
+  }
+});
+
+/* ---------------- 更新提醒：检测文件变更，提示刷新（翻页不会重新加载程序） ---------------- */
+let UI_VER = null;
+let UPDATE_SEEN = false;
+async function checkUiVersion() {
+  try {
+    const h = await fetch("/api/health").then(r => r.json());
+    if (!h || !h.ui) return;                 // 服务端暂无版本字段：跳过
+    if (UI_VER === null) { UI_VER = h.ui; return; }
+    if (h.ui !== UI_VER && !UPDATE_SEEN) {
+      UPDATE_SEEN = true;
+      $("#updateBar").classList.remove("hidden");
+    }
+  } catch (e) { /* 忽略 */ }
+}
+$("#updateReload").addEventListener("click", () => location.reload());
+setInterval(checkUiVersion, 45000);
+
+/* ---------------- 应用内下载管理 ---------------- */
+let dlPollTimer = null;
+function openDlModal() { PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market"); setPageView("dl"); renderDownloads(); window.scrollTo({top:0}); }
+$("#dlAdd").onclick = async () => {
+  const u = $("#dlUrl").value.trim();
+  if (!/^https?:\/\//i.test(u)) { toast("请输入 http/https 开头的链接", "err"); return; }
+  try {
+    await post("/api/downloads/start", { url: u }, 30);
+    $("#dlUrl").value = "";
+    renderDownloads();
+    toast("已加入下载队列", "ok");
+  } catch (e) { toast(e.message, "err"); }
+};
+function stopDlPoll() { if (dlPollTimer) { clearTimeout(dlPollTimer); dlPollTimer = null; } }
+async function renderDownloads() {
+  try {
+    const d = await api("/api/downloads");
+    const list = d.downloads || [];
+    const box = $("#dlList");
+    if (!list.length) {
+      box.innerHTML = `<span class="dim">暂无下载任务——在 Mod 详情的文件列表里点「下载」即可开始。</span>`;
+      stopDlPoll();
+      return;
+    }
+    const active = list.filter(x => x.state === "downloading" || x.state === "queued").length;
+    const totalRate = list.reduce((s, x) => s + (x.state === "downloading" ? (x.rate_bps || 0) : 0), 0);
+    const head = `<div class="dim" style="font-size:11px;margin-bottom:6px">共 ${list.length} 个任务 · 活跃 ${active}${totalRate ? ` · 总速度 ${(totalRate / 1024).toFixed(0)} KB/s` : ""}</div>`;
+    box.innerHTML = head + list.map(x => {
+      const pct = x.size ? Math.min(100, Math.round(x.done / x.size * 100)) : (x.state === "done" ? 100 : 0);
+      const stateTxt = ({ queued: "排队中", downloading: "下载中", paused: "已暂停", interrupted: "已中断（可继续）", done: "完成", failed: "失败", cancelled: "已取消" })[x.state] || x.state;
+      const spd = x.rate_bps ? ` · ${(x.rate_bps / 1024).toFixed(0)} KB/s` : "";
+      const eta = x.eta_s != null && x.state === "downloading" && x.rate_bps ? ` · 剩余 ${fmtDur(x.eta_s)}` : "";
+      const sz = x.size ? ` · ${fmtSize(x.done)}/${fmtSize(x.size)}` : (x.done ? ` · ${fmtSize(x.done)}` : "");
+      let btns = "";
+      if (x.state === "downloading" || x.state === "queued") {
+        btns = `<button class="btn xs ghost" data-dlpause="${x.id}">暂停</button>
+                <button class="btn xs ghost" data-dlcancel="${x.id}">取消</button>`;
+      } else if (x.state === "paused" || x.state === "interrupted" || x.state === "failed") {
+        btns = `<button class="btn xs accent" data-dlresume="${x.id}">继续</button>
+                <button class="btn xs ghost" data-dldel="${x.id}">删除</button>`;
+      } else {
+        btns = `<button class="btn xs ghost" data-dldel="${x.id}">删除记录</button>
+                <button class="btn xs ghost" data-dldelfile="${x.id}">删文件</button>`;
+      }
+      return `<div class="dlitem">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name || x.path)}</span>
+          <span class="dim">${stateTxt}${x.state === "downloading" ? ` ${pct}%` : ""}</span>
+        </div>
+        <div class="dlbar"><i style="width:${pct}%"></i></div>
+        <div class="dim" style="font-size:11px">${x.phase ? esc(x.phase) + " · " : ""}${sz.replace(/^ · /, "")}${spd}${eta}</div>
+        <div class="dim" style="font-size:11px">${esc(x.path)}${x.state === "failed" && x.error ? " · " + esc(x.error) : ""}</div>
+        <div style="margin-top:4px;display:flex;gap:6px">${btns}</div>
+      </div>`;
+    }).join("");
+    if (active) { stopDlPoll(); dlPollTimer = setTimeout(renderDownloads, 1000); } else stopDlPoll();
+  } catch (e) { /* 忽略 */ }
+}
+$("#dlClose").onclick = () => { stopDlPoll(); setPageView(PAGE_BACK || "market"); };
+$("#dlOpenDir").onclick = async () => { try { await post("/api/downloads/open", {}); } catch (e) { toast(e.message, "err"); } };
+$("#dlClear").onclick = async () => {
+  try { const r = await post("/api/downloads/clear", {}); toast(`已清空 ${r.removed} 条记录`, "ok"); renderDownloads(); }
+  catch (e) { toast(e.message, "err"); }
+};
+
+/* ---------------- 线路测速 ---------------- */
+$("#btnSpeed").onclick = async () => {
+  const btn = $("#btnSpeed"), box = $("#speedResult");
+  btn.disabled = true;
+  btn.textContent = "测速中…";
+  box.textContent = "";
+  try {
+    const r = await post("/api/speedtest", {});
+    box.innerHTML = (r.results || []).map(x => {
+      if (!x.ok) return `<div class="bad-t">${esc(x.name)}：失败（${esc(x.error || "超时或无数据")}）</div>`;
+      const kbps = x.rate_bps / 1024;
+      const lv = kbps >= 1024 ? (kbps / 1024).toFixed(1) + " MB/s" : kbps.toFixed(0) + " KB/s";
+      const ttfb = x.ttfb_ms != null ? ` · 延迟 ${x.ttfb_ms} ms` : "";
+      const via = x.via ? ` · ${x.via}` : "";
+      return `<div>${esc(x.name)}：<b>${lv}</b>${ttfb}${via} · 采样 ${fmtSize(x.bytes)}</div>`;
+    }).join("");
+  } catch (e) {
+    box.innerHTML = `<span class="bad-t">测速失败：${esc(e.message)}</span>`;
+  }
+  btn.disabled = false;
+  btn.textContent = "开始测速";
+};
+
+/* ---------------- 放大看图（灯箱：秒显当前图 → 按“中图→原图”链递进加载） ---------------- */
+function openImage(src, caption, blurred, chain) {
+  const img = $("#imgModalImg");
+  img.dataset.cap = caption || "";
+  img.dataset.chain = JSON.stringify(chain || []);
+  img.dataset.seq = String(Date.now()) + "-" + Math.random().toFixed(3);
+  img.src = src;
+  img.className = blurred ? "blurred" : "";
+  $("#imgModalCap").textContent = caption || "";
+  $("#imgModal").classList.remove("hidden");
+  syncBodyScrollLock();
+  if (!blurred) advanceChain();
+}
+function advanceChain() {
+  const img = $("#imgModalImg");
+  const cap = $("#imgModalCap");
+  const baseCap = img.dataset.cap || "";
+  const seq = img.dataset.seq;
+  let chain = [];
+  try { chain = JSON.parse(img.dataset.chain || "[]"); } catch (e) { /* 忽略 */ }
+  const next = chain.shift();
+  if (!next) { cap.textContent = baseCap; return; }
+  img.dataset.chain = JSON.stringify(chain);
+  if (img.src === next) { advanceChain(); return; }
+  cap.textContent = baseCap + "　（高清图加载中…）";
+  const pre = new Image();
+  const stillWanted = () => img.dataset.seq === seq;
+  pre.onload = () => {
+    if (!stillWanted()) return;                   // 期间已切换到其它图
+    img.src = next;
+    if (!$("#imgModal").classList.contains("hidden")) { cap.textContent = baseCap; advanceChain(); }
+  };
+  pre.onerror = () => {
+    if (stillWanted() && !$("#imgModal").classList.contains("hidden")) {
+      cap.textContent = baseCap + "　（更高清版本加载失败）";
+    }
+  };
+  pre.src = next;
+}
+$("#imgModal").addEventListener("click", (e) => {
+  const img = $("#imgModalImg");
+  if (e.target === img) {
+    if (img.classList.contains("blurred")) {      // 点图：先解锁，再继续加载高清链
+      img.classList.remove("blurred");
+      advanceChain();
+    }
+    return;                       // 点图不关闭；点其它区域关闭
+  }
+  $("#imgModal").classList.add("hidden");
+  syncBodyScrollLock();
+});
+document.addEventListener("click", (e) => {
+  const img = e.target.closest("img[data-big]");
+  if (!img) return;
+  const cur = img.currentSrc || img.getAttribute("src") || "";
+  // 仅当前图为小尺寸（GB 的 100/220）时才先升到中图；已是中图/原图则直接升原图
+  const isSmall = /\/(\d+)-90_/.test(cur);
+  const candidates = isSmall
+    ? [img.getAttribute("data-mid"), img.getAttribute("data-big")]
+    : [img.getAttribute("data-big")];
+  const chain = [];
+  for (const u of candidates) {
+    if (u && u !== cur && !chain.includes(u)) chain.push(u);
+  }
+  openImage(cur, img.getAttribute("data-cap"), img.classList.contains("blurred"), chain);
+});
+
+/* Nexus 标签页激活时，每 6 秒刷新（用于自动接收 nxm 直链） */
+setInterval(() => {
+  if (SRC === "nexus" && !document.hidden) nxLoadSettings().catch(() => {});
+}, 6000);
+
+/* 启动 */
+(async () => {
+  try {
+    { const gr = document.querySelector("#gameRow");
+      if (gr) [...gr.querySelectorAll(".gtab")]
+        .sort((a, b) => a.textContent.trim().length - b.textContent.trim().length)
+        .forEach(x => gr.appendChild(x)); }
+    loadGameMemory();       // 恢复每个游戏各自的来源/页码/滚动位置记忆
+    loadFilters();          // 恢复上次的筛选条件
+    applyFiltersToUI();
+    const _startMem = applyGameMemoryUI(S.game);
+    document.querySelectorAll(".gtab").forEach(x => x.classList.toggle("active", x.dataset.game === S.game));
+    syncNexusTabVisibility();
+    await refreshAll();
+    setTimeout(() => window.scrollTo(0, Number(_startMem.scrollY) || 0), 100);
+    if (S.char && S.char !== "all" && $("#selChar")) $("#selChar").value = S.char;
+    startPolling(true);   // 常驻监视：后台触发的任务也能实时更新界面
+    checkUpdate(true);   // 启动静默检查新版本（结果只写内部状态，不显示界面）
+    /* 更新安装包下载完成 → 横幅变"立即安装"（全自动更新闭环的最后一步） */
+    let _updCountdown = null;
+    function updReadyUI(pth) {
+      const tx = $("#updText"), bn = $("#updBtn");
+      if (!tx || !bn) return;
+      let left = 10;
+      const tick = () => {
+        if (left <= 0) { clearInterval(_updCountdown); runInstall(pth); return; }
+        tx.textContent = `新版本安装包已就绪，${left} 秒后自动开始安装（将自动关闭应用并在安装后重启）`;
+        left -= 1;
+      };
+      bn.textContent = "立即安装";
+      bn.onclick = () => { clearInterval(_updCountdown); runInstall(pth); };
+      $("#updBar").classList.remove("hidden");
+      tick();
+      _updCountdown = setInterval(tick, 1000);
+    }
+    async function runInstall(pth) {
+      try {
+        await post("/api/update/install", { path: pth });
+        toast("安装器已启动，应用将自动退出并在安装完成后重启", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }
+    setInterval(async () => {
+      try {
+        if (S.updInstallerPath) return;                  // 已就绪，不再轮询
+        try {
+          const dk = await api("/api/update/downloaded");
+          if (dk.path) { S.updInstallerPath = dk.path; updReadyUI(dk.path); return; }
+        } catch (e) { /* 忽略 */ }
+        const d = await api("/api/downloads");
+        const hit = (d.downloads || []).find(x =>
+          x.state === "done" && /^modxz-.*\.exe$/i.test(x.name || "")
+          && !x.name.includes("安装程序-v"));               // 排除历史手动下载
+        if (hit && hit.path) { S.updInstallerPath = hit.path; updReadyUI(hit.path); }
+      } catch (e) { /* 轮询失败忽略 */ }
+    }, 3000);
+    if (location.hash === "#nexus") {
+      const tab = document.querySelector('.tab[data-src="nexus"]');
+      if (tab) tab.click();
+    } else if (location.hash === "#modulus") {
+      const tab = document.querySelector('.tab[data-src="modulus"]');
+      if (tab) tab.click();
+    } else if (location.hash === "#settings") {
+      openSettings();
+    }
+  } catch (e) { toast("初始化失败：" + e.message, "err"); }
+})();
+</script>
+</body>
+</html>

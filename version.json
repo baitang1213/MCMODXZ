@@ -1,0 +1,7 @@
+{
+ "version": "1.52.83",
+ "notes": "v1.52.83 修复白银之城 / 蓝色星原等游戏切换后 GameBanana 显示错误游戏（异步串页）；模序同步改为多游戏同选菜单并去掉旁注；模序图片本地代理缓存、详情简介、账号登录直链下载优先级一并保留。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.83/MODXZ-Setup-1.52.83.exe",
+ "sha256": "a86bdbd611378c0358676deaa1410c62fcbdfe2c2bd9d15750c313195f1d1b3a",
+ "size": 39879394
+}
