@@ -89,24 +89,56 @@ def normalize_mod(m: dict, game: str) -> dict:
     }
 
 
-def fetch_mods(game: str) -> tuple[list[dict], str]:
-    """拉取一个游戏的 Modulus 全部 Mod。返回 (records, syncTimestamp)。"""
+def _request_mods(game: str, since: str = "") -> dict:
+    """请求 Modulus Mod 列表；`since` 可增量拉取。"""
     gid = GAME_IDS.get(game)
     if not gid:
         raise ModulusError(f"未知游戏：{game}")
     url = f"{API}/mods?channel=web&gameId={urllib.parse.quote(gid)}"
+    if since:
+        url += f"&since={urllib.parse.quote(since)}"
     req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0", "X-Modulus-Client": "web", "Accept": "application/json"})
+        "User-Agent": "Mozilla/5.0", "X-Modulus-Client": "web", "Accept": "application/json",
+        "Accept-Encoding": "gzip"})
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            data = json.loads(r.read().decode("utf-8", "ignore"))
+        with urllib.request.urlopen(req, timeout=90) as r:
+            raw = r.read()
+            if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                import gzip
+                raw = gzip.decompress(raw)
+            data = json.loads(raw.decode("utf-8", "ignore"))
     except Exception as e:  # noqa: BLE001
         raise ModulusError(f"请求失败：{e}") from e
     if not data.get("success"):
         raise ModulusError(str(data.get("error") or "接口返回失败"))
+    return data
+
+
+def fetch_mods_state(game: str, since: str = "") -> dict:
+    """拉取一个游戏的 Modulus 状态（增量/全量）。"""
+    data = _request_mods(game, since)
+    gid = GAME_IDS.get(game)
     raw = data.get("mods") or []
     recs = [normalize_mod(m, game) for m in raw if (m.get("gameId") or game) == gid]
-    return recs, str(data.get("syncTimestamp") or "")
+    deleted_ids = []
+    for x in (data.get("deletedIds") or []):
+        try:
+            deleted_ids.append(int(x))
+        except (TypeError, ValueError):
+            pass
+    return {
+        "recs": recs,
+        "deleted_ids": deleted_ids,
+        "sync_ts": str(data.get("syncTimestamp") or ""),
+        "incremental": bool(data.get("isIncremental")),
+        "revision": str(data.get("responseRevision") or ""),
+    }
+
+
+def fetch_mods(game: str) -> tuple[list[dict], str]:
+    """拉取一个游戏的 Modulus 全部 Mod。返回 (records, syncTimestamp)。"""
+    st = fetch_mods_state(game)
+    return st["recs"], st["sync_ts"]
 
 
 class ModulusAuthError(ModulusError):

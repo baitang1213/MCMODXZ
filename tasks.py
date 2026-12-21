@@ -13,7 +13,7 @@ import time
 
 from gb_client import GBError, GameBananaClient, GAME_IDS, GAME_ID, GAME_LABELS
 from nexus_client import GAME_DOMAINS
-from modulus_client import GAME_IDS as MODULUS_GAME_IDS, fetch_mods as modulus_fetch_mods
+from modulus_client import GAME_IDS as MODULUS_GAME_IDS, fetch_mods_state as modulus_fetch_mods_state
 from store import Store
 
 PAGE_SIZE = 50
@@ -578,21 +578,60 @@ class TaskManager:
         self._start("modulus_sync", "同步模序 Mod 列表", lambda: self._modulus_sync_worker(seq))
 
     def _modulus_sync_worker(self, games: list[str]) -> None:
+        """并发抓取模序：支持增量拉取，结果按完成顺序写库。"""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
         n_ok = n_fail = rows = 0
-        for i, g in enumerate(games):
-            if self._stop.is_set():
-                break
-            self._set(total=len(games), done=i, message=f"正在同步模序：{GAME_LABELS.get(g, g)}…")
-            try:
-                recs, _ts = modulus_fetch_mods(g)
-                self.store.modulus_replace(g, recs)
+        total = len(games)
+        done = 0
+        self._set(total=total, done=0, message=f"正在并发同步模序：{total} 个游戏…")
+        if not games:
+            self._set(done=0, message="没有可同步的游戏")
+            return
+        workers = max(1, min(5, total))
+        futures = {}
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="modulus") as ex:
+            for g in games:
                 sfx = "" if g == "wuwa" else ("__" + g)
-                self.store.set_meta("modulus_last_sync_ts" + sfx, str(int(time.time())))
-                rows += len(recs); n_ok += 1
-            except Exception:  # noqa: BLE001
-                n_fail += 1
-            self._set(done=i + 1, ok=n_ok, fail=n_fail,
-                      message=f"模序同步中 {i + 1}/{len(games)}：{GAME_LABELS.get(g, g)}")
-        self._set(total=len(games), done=len(games), ok=n_ok, fail=n_fail,
-                  message=f"模序同步完成：成功 {n_ok}/{len(games)}" + (f"，失败 {n_fail}" if n_fail else "")
+                iso = self.store.get_meta("modulus_last_sync_iso" + sfx) or ""
+                rev = self.store.get_meta("modulus_last_revision" + sfx) or ""
+                since = ""
+                if iso and rev:
+                    try:
+                        from datetime import datetime, timezone
+                        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+                        if dt.tzinfo is None:
+                            dt = dt.replace(tzinfo=timezone.utc)
+                        if time.time() - dt.timestamp() < 7 * 24 * 3600:
+                            since = iso
+                    except Exception:  # noqa: BLE001
+                        since = ""
+                futures[ex.submit(modulus_fetch_mods_state, g, since)] = (g, sfx, iso, rev)
+            for fut in as_completed(futures):
+                g, sfx, prev_iso, prev_rev = futures[fut]
+                if self._stop.is_set():
+                    fut.cancel()
+                    continue
+                try:
+                    st = fut.result()
+                    incremental = bool(st.get("incremental")) and bool(prev_rev) and                                   st.get("revision") == prev_rev and bool(prev_iso)
+                    if incremental:
+                        self.store.modulus_apply_delta(g, st["recs"], st["deleted_ids"])
+                        rows += len(st["recs"])
+                    else:
+                        recs = st["recs"]
+                        self.store.modulus_replace(g, recs)
+                        rows += len(recs)
+                    self.store.set_meta("modulus_last_sync_ts" + sfx, str(int(time.time())))
+                    if st.get("sync_ts"):
+                        self.store.set_meta("modulus_last_sync_iso" + sfx, st["sync_ts"])
+                    if st.get("revision"):
+                        self.store.set_meta("modulus_last_revision" + sfx, st["revision"])
+                    n_ok += 1
+                except Exception:  # noqa: BLE001
+                    n_fail += 1
+                done += 1
+                self._set(done=done, ok=n_ok, fail=n_fail,
+                          message=f"模序同步中 {done}/{total}：{GAME_LABELS.get(g, g)}")
+        self._set(total=total, done=done, ok=n_ok, fail=n_fail,
+                  message=f"模序同步完成：成功 {n_ok}/{total}" + (f"，失败 {n_fail}" if n_fail else "")
                           + f"，共 {rows} 条")

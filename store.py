@@ -1096,6 +1096,32 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         return out
 
     # ------------------------------------------------------------------ 模序 Modulus
+    def _modulus_rows(self, game: str, recs: list[dict]) -> list[tuple]:
+        return [(r.get("game") or game, int(r["id"]), r.get("name") or "",
+                 r.get("character_name") or "", r.get("version") or "", r.get("description") or "",
+                 r.get("author") or "", r.get("updated_at") or "", r.get("created_at") or "",
+                 int(r.get("updated_ts") or 0), int(r.get("created_ts") or 0),
+                 int(r.get("downloads") or 0), int(r.get("is_nsfw") or 0),
+                 r.get("game_version") or "", r.get("mod_mode") or "", r.get("source_url") or "",
+                 r.get("image_url") or "", r.get("web_url") or "", int(r.get("has_direct") or 0),
+                 r.get("cdn_file_name") or "", int(r.get("cdn_file_size") or 0),
+                 r.get("cdn_sha256") or "", r.get("quark_url") or "", r.get("download_url") or "",
+                 r.get("tags_json") or "[]") for r in recs]
+
+    def modulus_apply_delta(self, game: str, recs: list[dict], deleted_ids: list[int]) -> None:
+        """增量应用模序数据：只更新传入记录，删除指定 ID。"""
+        conn = self._conn()
+        rows = self._modulus_rows(game, recs)
+        conn.executemany("""INSERT OR REPLACE INTO modulus_mods
+            (game,id,name,character_name,version,description,author,updated_at,created_at,
+             updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,
+             web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,tags_json)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+        if deleted_ids:
+            conn.executemany("DELETE FROM modulus_mods WHERE game=? AND id=?",
+                             [(game, int(mid)) for mid in deleted_ids])
+        conn.commit()
+
     def modulus_replace(self, game: str, recs: list[dict]) -> None:
         conn = self._conn()
         conn.execute("DELETE FROM modulus_mods WHERE game=?", (game,))

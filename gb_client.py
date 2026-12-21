@@ -182,7 +182,7 @@ class GameBananaClient:
                 req = urllib.request.Request(url, headers={
                     "User-Agent": USER_AGENT,
                     "Accept": "application/json",
-                    "Accept-Encoding": "identity",
+                    "Accept-Encoding": "gzip",
                 })
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     raw = resp.read()
