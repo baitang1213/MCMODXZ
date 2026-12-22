@@ -1,7 +1,7 @@
 {
- "version": "1.52.95",
- "notes": "v1.52.95：GameBanana 请求启用 gzip 压缩，抓取更快；数据内容不变。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.95/MODXZ-Setup-1.52.95.exe",
- "sha256": "86e7484a253d1a7e480e04b66f9cba5b95bc4270043e24264b0961f5d3120cb1",
- "size": 40300900
+ "version": "1.52.96",
+ "notes": "v1.52.96：修复鸣潮角色中文名错字（Hsin→心、穗穗、清宵、锁暝、洛瑟菈、达妮娅）。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.96/MODXZ-Setup-1.52.96.exe",
+ "sha256": "9d634f7793da9d7b0775bbab99599d285eca4cc9033cd6d782763610c08a6210",
+ "size": 40299572
 }
