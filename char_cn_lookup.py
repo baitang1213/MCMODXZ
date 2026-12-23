@@ -89,3 +89,4 @@ def _lookup_silver_eryou(name: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     return ""
+
