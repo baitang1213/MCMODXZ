@@ -111,3 +111,4 @@ if fails:
     print("失败项：", fails)
     sys.exit(1)
 print("全部通过 OK")
+
