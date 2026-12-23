@@ -240,3 +240,4 @@ class GameBananaClient:
             "archived": bool(f.get("_bIsArchived")),
         } for f in entries]
         return {"id": int(mod_id), "files": files}
+
