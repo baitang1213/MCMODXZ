@@ -1390,3 +1390,4 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             except Exception:  # noqa: BLE001
                 return ""
         return raw
+
