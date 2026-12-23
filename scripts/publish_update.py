@@ -3,7 +3,7 @@
 
 前置（一次性，已就绪）：
     - scripts/.gitee_token  Gitee 私人令牌（projects 权限）
-    - E:/MCXZQ/MCMODXZ-安装程序.exe  已用最新代码构建
+    - E:/XZQ/MODXZ-安装程序.exe  已用最新代码构建
 
 用法：
     python scripts/publish_update.py "更新说明"
@@ -26,17 +26,17 @@ op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 m = re.search(r'APP_VERSION = "([^"]+)"', (base / "server.py").read_text(encoding="utf-8")) if (re := __import__("re")) else None
 ver = m.group(1) if m else "0.0"
-notes = sys.argv[1] if len(sys.argv) > 1 else f"MCMODXZ v{ver}"
+notes = sys.argv[1] if len(sys.argv) > 1 else f"MODXZ v{ver}"
 
 # 1) 清单（URL 路径百分号编码）
-fname = f"MCMODXZ-{ver}安装程序.exe"     # 版本化文件名：一眼识别最新
+fname = f"MODXZ-{ver}安装程序.exe"     # 版本化文件名：一眼识别最新
 sp = urllib.parse.urlsplit(f"https://gitee.com/{REPO}/releases/download/v{ver}/{fname}")
 url_enc = urllib.parse.urlunsplit((sp.scheme, sp.netloc, urllib.parse.quote(sp.path), "", ""))
 
 # 安装包指纹：清单里带上 sha256 与大小，客户端下载后强校验，防止安装包被替换
 import hashlib as _hl
 from pathlib import Path as _P
-_asset = _P("E:/MCXZQ/MCMODXZ-安装程序.exe")
+_asset = _P("E:/XZQ/MODXZ-安装程序.exe")
 _hash = _hl.sha256()
 with _asset.open("rb") as _f:
     for _chunk in iter(lambda: _f.read(1 << 20), b""):
@@ -64,9 +64,13 @@ with op.open(req, timeout=60) as r:
     print(f"① 清单上传/更新: HTTP {r.status}")
 
 # 3) 发行版：已存在则删除重建（保证只有一个最新附件，不堆积同名包）
-with op.open(f"{API}/releases?access_token={TOKEN}", timeout=30) as r:
-    rels = json.loads(r.read().decode())
-old_rel = next((x for x in rels if x.get("tag_name") == f"v{ver}"), None)
+#    注意：/releases 列表默认分页，老版本查找会漏 —— 用 tags 接口精确查
+old_rel = None
+try:
+    with op.open(f"{API}/releases/tags/v{ver}?access_token={TOKEN}", timeout=30) as r:
+        old_rel = json.loads(r.read().decode())
+except Exception:  # noqa: BLE001  404 = 没有该发行版
+    old_rel = None
 if old_rel:
     req = urllib.request.Request(f"{API}/releases/{old_rel['id']}?access_token={TOKEN}",
                                  method="DELETE")
@@ -81,14 +85,14 @@ if old_rel:
 req = urllib.request.Request(f"{API}/releases",
                              data=json.dumps({"access_token": TOKEN, "tag_name": f"v{ver}",
                                               "target_commitish": "master",
-                                              "name": f"MCMODXZ v{ver}",
+                                              "name": f"MODXZ v{ver}",
                                               "body": notes}).encode(),
                              headers={"Content-Type": "application/json"}, method="POST")
 with op.open(req, timeout=60) as r:
     rid = json.loads(r.read().decode())["id"]
 print(f"③ 发行版 v{ver} 重建: id={rid}")
 
-src = Path("E:/MCXZQ/MCMODXZ-安装程序.exe")
+src = Path("E:/XZQ/MODXZ-安装程序.exe")
 data = src.read_bytes()
 b = uuid.uuid4().hex
 part = (f"--{b}\r\nContent-Disposition: form-data; name=\"access_token\"\r\n\r\n{TOKEN}\r\n"
@@ -108,3 +112,4 @@ with op.open(req, timeout=30) as r:
     ok2 = r.status == 200
 print(f"④ 验证: 清单={'✓' if ok1 else '✗'} 安装包={'✓' if ok2 else '✗'}")
 print(f"⑤ 完成 ✓ 朋友的应用下次启动将提示更新到 v{ver}")
+
