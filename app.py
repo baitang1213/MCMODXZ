@@ -98,9 +98,9 @@ def find_port(start: int, span: int = 16) -> int:
         return int(s.getsockname()[1])
 
 
-def existing_instance(base: Path):
+def existing_instance(data_dir):
     """已有实例在运行则返回其端口号（用于防双开）。"""
-    lock = base / "data" / "app.port"
+    lock = Path(data_dir) / "app.port"
     if not lock.exists():
         return None
     try:
@@ -170,7 +170,7 @@ def _post_json(url: str, obj: dict, timeout: float = 30.0) -> dict:
 def deliver_nxm(nxm_url: str, base: Path) -> int:
     """nxm:// 协议入口：把链接交给应用实例处理；实例未运行时先启动应用。"""
     print(f"[nxm] 收到请求：{nxm_url[:140]}")
-    port = existing_instance(base)
+    port = existing_instance(Path(base) / "data")
     if port is None:
         print("[nxm] 应用未运行，先启动应用…")
         bat = base / "MODXZ-App.bat"
@@ -184,7 +184,7 @@ def deliver_nxm(nxm_url: str, base: Path) -> int:
             return 1
         for _ in range(60):            # 最多等 30 秒
             time.sleep(0.5)
-            port = existing_instance(base)
+            port = existing_instance(Path(base) / "data")
             if port:
                 break
         if port is None:
@@ -211,45 +211,24 @@ def deliver_nxm(nxm_url: str, base: Path) -> int:
         return 1
 
 
-def app_edge_window_exists() -> bool:
-    """检测应用的 Edge 窗口（专用 app_window 配置）是否已存在，防重复开窗。"""
+def app_edge_window_exists(profile: Path | None = None) -> bool:
+    """检测本实例 profile（data/app_window）对应的 Edge 窗口是否已存在，防重复开窗。"""
+    if profile is None:
+        profile = BASE / "data" / "app_window"
     try:
-        ps = subprocess.run(
-            ["po" + "wershell", "-NoProfile", "-NonInteractive", "-Command",
-             "(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
-             "Where-Object {$_.CommandLine -like '*app_window*'} | "
-             "Measure-Object).Count"],
-            capture_output=True, text=True, timeout=20,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return int((ps.stdout or "0").strip() or 0) > 0
+        from edge_window import edge_window_exists
+        return edge_window_exists(profile)
     except Exception:  # noqa: BLE001
         return False
 
 
 def cleanup_temp_profiles() -> None:
-    """退出时清理本项目测试脚本遗留的临时浏览器 profile。
-
-    只清理 %TEMP% 下本项目已知前缀的目录（edgecdp_/edgeshot_/tmp/ab_/bench_/mcmx/real_dl_/au_）
-    且目录内存在浏览器 profile 特征（Local State / Autofill / Default），
-    避免误删用户自己的浏览器配置。
-    """
+    """退出时清理本项目自己创建、已无人使用的临时浏览器 profile。"""
     try:
-        tmp = Path(tempfile.gettempdir())
-        prefixes = ("edgecdp", "edgeshot", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
-        markers = ("Local State", "Autofill", "Default")
-        removed = 0
-        for p in tmp.iterdir():
-            try:
-                if not p.is_dir() or not p.name.startswith(prefixes):
-                    continue
-                if not any((p / m).exists() for m in markers):
-                    continue
-                shutil.rmtree(p, ignore_errors=True)
-                removed += 1
-            except Exception:  # noqa: BLE001
-                pass
-        if removed:
-            print(f"[i] 退出清理：已删除 {removed} 个临时浏览器 profile")
+        from temp_profile import cleanup_temp_profiles as _ctp
+        n = _ctp()
+        if n:
+            print(f"[i] 退出清理：已删除 {n} 个临时浏览器 profile")
     except Exception as e:  # noqa: BLE001
         print(f"[i] 退出清理跳过：{e}")
 
@@ -260,10 +239,10 @@ def open_app_window(url: str, base: Path) -> bool:
     使用独立的"干净"配置（app_window）：不登录、不同步、无扩展，
     与用户的日常浏览器完全隔离。已有应用窗口时不再重复开窗。
     """
-    if app_edge_window_exists():
+    profile = base / "data" / "app_window"
+    if app_edge_window_exists(profile):
         print("[i] 应用窗口已存在，跳过重复开窗")
         return False
-    profile = base / "data" / "app_window"
     for exe in EDGE_PATHS:
         if os.path.exists(exe):
             try:
@@ -345,6 +324,7 @@ def main() -> int:
     ap.add_argument("--interval", type=float, default=1.0, help="请求间隔，秒/次")
     ap.add_argument("--no-browser", action="store_true", help="不自动打开应用窗口")
     ap.add_argument("--data", default=str(BASE / "data"), help="数据目录（默认 ./data）")
+    ap.add_argument("--no-auto-sync", action="store_true", help="不触发每日自动同步（测试用）")
     ap.add_argument("--nxm", default="", help=argparse.SUPPRESS)   # nxm:// 协议入口（内部使用）
     ap.add_argument("--uninstall", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -371,12 +351,12 @@ def main() -> int:
         return deliver_nxm(args.nxm.strip(), BASE)
 
     # 防双开：已有实例时只打开窗口
-    running = existing_instance(BASE)
+    running = existing_instance(data_dir)
     if running:
         url = f"http://127.0.0.1:{running}/"
         print(f"[i] 应用已在运行，直接打开窗口：{url}")
         if not args.no_browser:
-            open_app_window(url, BASE)
+            open_app_window(url, data_dir.parent)
         return 0
 
     store = Store(data_dir / "wuwa_mods.db")
@@ -392,7 +372,7 @@ def main() -> int:
 
     tasks = TaskManager(store, client, nexus_factory)
 
-    port = find_port(args.port)
+    port = 0 if args.port == 0 else find_port(args.port)
     try:
         _cap_mb = int(float(store.get_meta("thumb_cache_mb") or 400))
     except (TypeError, ValueError):
@@ -400,19 +380,20 @@ def main() -> int:
     thumbs = ThumbCache(data_dir / "thumbs", cap_bytes=max(0, _cap_mb) * 1024 * 1024)
     try:
         httpd = create_server(store, client, tasks, args.host, port,
-                              RESOURCE_DIR / "web", BASE / "exports", nexus_factory,
-                              downloads_dir=BASE / "downloads",
+                              RESOURCE_DIR / "web", data_dir.parent / "exports", nexus_factory,
+                              downloads_dir=data_dir.parent / "downloads",
                               thumbs=thumbs)
+        port = int(getattr(httpd, "server_port", port) or port)
         threading.Thread(target=_warm_thumbs, args=(thumbs, store), daemon=True,
                          name="thumb-warm").start()
     except OSError as e:
         # 端口被占 = 已有实例（如安装器重启竞态）→ 打开它的窗口即可，绝不开第二个实例
-        prev = existing_instance(BASE)
+        prev = existing_instance(data_dir)
         if prev:
             print(f"[i] 检测到已有实例（端口 {prev}），转而打开其窗口")
             url2 = f"http://127.0.0.1:{prev}/"
             if not args.no_browser:
-                open_app_window(url2, BASE)
+                open_app_window(url2, data_dir.parent)
             return 0
         print(f"[x] 启动失败：地址 {args.host}:{port} 不可用（{e}）")
         return 1
@@ -431,17 +412,18 @@ def main() -> int:
 
     (data_dir / "app.port").write_text(str(port), encoding="ascii")
     if not args.no_browser:
-        threading.Timer(0.6, lambda: open_app_window(url, BASE)).start()
+        threading.Timer(0.6, lambda: open_app_window(url, data_dir.parent)).start()
 
     def _watch_window_closed(server):
         """窗口被用户直接关掉（点 X）时，让后台进程也退出并触发清理。"""
         time.sleep(3.0)
+        profile = data_dir / "app_window"
         try:
-            if not app_edge_window_exists():
+            if not app_edge_window_exists(profile):
                 return
             while True:
                 time.sleep(1.5)
-                if not app_edge_window_exists():
+                if not app_edge_window_exists(profile):
                     print("[i] 窗口已关闭，后台进程自动退出并清理临时 profile")
                     break
         except Exception:  # noqa: BLE001
@@ -456,7 +438,7 @@ def main() -> int:
                          name="window-close-watch").start()
 
     # 每日首次打开：自动触发所有游戏的「同步 Mod 列表」+「同步 Nexus 列表」（可在设置中关闭）
-    if (store.get_meta("auto_sync_daily") or "1") == "1":
+    if (not args.no_auto_sync) and (store.get_meta("auto_sync_daily") or "1") == "1":
         def _auto_sync():
             time.sleep(2.5)   # 等界面就绪后再启动
             for kind, game in daily_auto_sync_plan(store):
@@ -488,4 +470,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

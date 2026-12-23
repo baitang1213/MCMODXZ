@@ -112,4 +112,3 @@ with op.open(req, timeout=30) as r:
     ok2 = r.status == 200
 print(f"④ 验证: 清单={'✓' if ok1 else '✗'} 安装包={'✓' if ok2 else '✗'}")
 print(f"⑤ 完成 ✓ 朋友的应用下次启动将提示更新到 v{ver}")
-

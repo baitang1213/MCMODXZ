@@ -40,6 +40,7 @@ class Handler(BaseHTTPRequestHandler):
     """支持 Range + 可限速的极简文件服务。"""
     files: dict[str, Path] = {}
     throttle = 0.06          # 每 64KB 睡多久（限速，便于取消测试）
+    aborted: set[str] = set()
 
     def log_message(self, *a):        # 静音
         pass
@@ -49,6 +50,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, body_only: bool) -> None:
         slow = "slow" in self.path
+        nolen = "nolen" in self.path
+        abort_once = "abort1" in self.path
         key = self.path.split("?")[0].lstrip("/")
         f = self.files.get(key)
         if not f or not f.exists():
@@ -67,11 +70,34 @@ class Handler(BaseHTTPRequestHandler):
         else:
             start, end = 0, size - 1
             self.send_response(200)
-            self.send_header("Content-Length", str(size))
+            if not nolen:
+                self.send_header("Content-Length", str(size))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Type", "application/octet-stream")
         self.end_headers()
         if body_only:
+            return
+        if abort_once and self.path not in Handler.aborted:
+            # 模拟传输中断：先写一部分，再用 RST 强制断开（不产生正常 EOF）
+            Handler.aborted.add(self.path)
+            try:
+                with f.open("rb") as fh:
+                    self.wfile.write(fh.read(min(65536, size)))
+                self.wfile.flush()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                import socket as _socket
+                import struct as _struct
+                self.connection.setsockopt(
+                    _socket.SOL_SOCKET, _socket.SO_LINGER, _struct.pack("hh", 1, 0))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.connection.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self.close_connection = True
             return
         with f.open("rb") as fh:
             fh.seek(start)
@@ -150,7 +176,7 @@ def main() -> int:
         subs = tmp_subs(dl)
         check("下载中目录无半成品", top_level(dl) == [TMP_DIRNAME], f"实际={top_level(dl)}")
         check("分片在任务临时目录内", len(subs) == 1 and any(
-            (dl / TMP_DIRNAME / subs[0]).glob("payload.s*")), f"子目录={subs}")
+            (dl / TMP_DIRNAME / subs[0]).glob("payload*")), f"子目录={subs}")
         check("最终文件未提前出现", not (dl / "a.bin").exists(), "")
         e = wait_state(mgr, did, ("done", "failed", "cancelled"))
         check("下载完成", e.get("state") == "done", f"{e.get('state')} {e.get('error','')[:60]}")
@@ -189,13 +215,13 @@ def main() -> int:
         check("取消后临时目录已删", gone, "")
         check("取消后目录无残留", top_level(dl) == ["a.bin", "c1.bin", "c2.bin"], f"{top_level(dl)}")
 
-        print("== 4. 失败（404）：无残留 ==")
+        print("== 4. 失败（404）：保留临时目录以便续传，不落成品 ==")
         d4 = mgr.start(f"{base}/nope.bin", "nope.bin", size=123456)[0]
         e4 = wait_state(mgr, d4, ("done", "failed", "cancelled"), timeout=60)
         check("状态失败", e4.get("state") == "failed", f"{e4.get('state')} {e4.get('error','')[:50]}")
         time.sleep(1.5)
-        check("失败后无临时目录", not (dl / TMP_DIRNAME / d4).exists(), "")
-        check("失败后目录无残留", top_level(dl) == ["a.bin", "c1.bin", "c2.bin"], f"{top_level(dl)}")
+        check("失败后保留临时目录以便续传", (dl / TMP_DIRNAME / d4).exists(), "")
+        check("失败后无成品文件", not (dl / "nope.bin").exists(), "")
 
         print("== 5. 临时目录隐藏属性 ==")
         d5 = mgr.start(f"{base}/slow.bin?slow=1&h=1", "hidden.bin",
@@ -243,6 +269,65 @@ def main() -> int:
         finally:
             _dl.SEG_MIN_BYTES = old_floor
             Handler.throttle = 0.06
+
+        print("== 7. 无 Content-Length 的未知长度流式下载 ==")
+        stream = src / "stream.bin"
+        stream.write_bytes(os.urandom(2 * 1024 * 1024 + 123))
+        Handler.files["stream.bin"] = stream
+        d7 = mgr.start(f"{base}/stream.bin?nolen=1", "stream.bin", size=0)[0]
+        e7 = wait_state(mgr, d7, ("done", "failed", "cancelled"), timeout=60)
+        check("未知长度流式下载完成", e7.get("state") == "done",
+              f"{e7.get('state')} {e7.get('error', '')[:80]}")
+        check("未知长度按实际字节数更新大小/进度",
+              e7.get("size") == stream.stat().st_size
+              and e7.get("done") == stream.stat().st_size,
+              f"size={e7.get('size')} done={e7.get('done')}")
+        check("未知长度文件字节一致",
+              (dl / "stream.bin").exists() and sha(dl / "stream.bin") == sha(stream), "")
+
+        tiny = src / "tiny.bin"
+        tiny.write_bytes(b"x")
+        Handler.files["tiny.bin"] = tiny
+        d8 = mgr.start(f"{base}/tiny.bin?nolen=1", "tiny.bin", size=0)[0]
+        e8 = wait_state(mgr, d8, ("done", "failed", "cancelled"), timeout=30)
+        check("过小无长度响应判失败", e8.get("state") == "failed",
+              f"{e8.get('state')} {e8.get('error', '')[:80]}")
+        check("过小响应未落成品", not (dl / "tiny.bin").exists(), "")
+
+        print("== 8. 无长度流中断后重试不拼坏文件 ==")
+        retry = src / "retry.bin"
+        retry.write_bytes(os.urandom(1536 * 1024 + 777))
+        Handler.files["retry.bin"] = retry
+        d9 = mgr.start(f"{base}/retry.bin?nolen=1&abort1=1", "retry.bin", size=0)[0]
+        e9 = wait_state(mgr, d9, ("done", "failed", "cancelled"), timeout=60)
+        check("中断场景已触发 RST", "/retry.bin?nolen=1&abort1=1" in Handler.aborted, "")
+        check("中断后重试完成", e9.get("state") == "done",
+              f"{e9.get('state')} {e9.get('error', '')[:80]}")
+        check("中断重试后字节一致",
+              (dl / "retry.bin").exists() and sha(dl / "retry.bin") == sha(retry), "")
+        check("中断重试后大小/进度按实际字节数",
+              e9.get("size") == retry.stat().st_size
+              and e9.get("done") == retry.stat().st_size,
+              f"size={e9.get('size')} done={e9.get('done')}")
+
+        print("== 9. 有预期大小但响应无长度：超长/不足均判失败 ==")
+        long_f = src / "long.bin"
+        long_f.write_bytes(os.urandom(200000))
+        Handler.files["long.bin"] = long_f
+        d10 = mgr.start(f"{base}/long.bin?nolen=1", "long.bin", size=100000)[0]
+        e10 = wait_state(mgr, d10, ("done", "failed", "cancelled"), timeout=30)
+        check("超长无长度响应判失败", e10.get("state") == "failed",
+              f"{e10.get('state')} {e10.get('error', '')[:80]}")
+        check("超长响应未落成品", not (dl / "long.bin").exists(), "")
+
+        short_f = src / "short.bin"
+        short_f.write_bytes(os.urandom(100000))
+        Handler.files["short.bin"] = short_f
+        d11 = mgr.start(f"{base}/short.bin?nolen=1", "short.bin", size=200000)[0]
+        e11 = wait_state(mgr, d11, ("done", "failed", "cancelled"), timeout=30)
+        check("不足无长度响应判失败", e11.get("state") == "failed",
+              f"{e11.get('state')} {e11.get('error', '')[:80]}")
+        check("不足响应未落成品", not (dl / "short.bin").exists(), "")
     finally:
         srv.shutdown()
         try:
@@ -259,4 +344,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

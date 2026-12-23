@@ -293,4 +293,3 @@ class NexusClient:
     @staticmethod
     def mod_url(mod_id: int, domain: str = DEFAULT_DOMAIN) -> str:
         return f"{SITE_BASE}/{domain}/mods/{int(mod_id)}"
-

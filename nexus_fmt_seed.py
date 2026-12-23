@@ -61,4 +61,3 @@ NEXUS_FMT_SEED = {
     108: 'UE4SS',
     109: 'pak',
 }
-

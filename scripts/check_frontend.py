@@ -27,4 +27,3 @@ for attr in ("data-cb", "data-exp", "data-fetch", "data-copy", "data-copyall", "
     if attr in js and attr not in html:
         print("警告：JS 使用了", attr, "但 HTML/模板中未找到")
 print("检查完成")
-

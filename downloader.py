@@ -24,6 +24,20 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+class _StrictHostRedirect(urllib.request.HTTPRedirectHandler):
+    """更新下载专用：重定向每一跳都必须仍是 HTTPS + 白名单 host。"""
+    def __init__(self, allowed):
+        self.allowed = set(allowed or ())
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urlsplit(newurl)
+        if (u.scheme != "https" or (u.hostname or "").lower() not in self.allowed
+                or u.username is not None or u.password is not None
+                or u.port not in (None, 443)):
+            raise urllib.error.HTTPError(newurl, code, "redirect host not allowed", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0"
 MULTI_MIN = 3 * 1024 * 1024
 SEG_MAX = 320                  # 兼容旧引用；实际按站点取值见下
@@ -43,6 +57,7 @@ SEG_STALL_CLOSE = 40           # 单段 40 秒零字节才强关重连（12 秒�
 STALL_ABORT = 45               # 全段连续无进展多少秒判定"挂了"（而不是无限等待）
 TMP_DIRNAME = ".mcmx_tmp"      # 下载临时目录名（带隐藏属性，每任务一个子目录）
 TMP_ORPHAN_AGE = 30            # 孤儿临时目录最小年龄（秒），避开"刚建目录"的竞态窗口
+INSTALLER_SWEEP_AGE = 15 * 60  # 安装包至少闲置这么久才允许清扫（待安装凭证 600 秒过期）
 
 
 class _Cancelled(Exception):
@@ -57,6 +72,7 @@ class _Seg:
     __slots__ = ("idx", "start", "end", "done", "path", "resp", "last_progress")
 
     def __init__(self, idx, start, end, path):
+        # end=None 表示未知总长（无 Content-Length 的流式下载），按顺序连续写入
         self.idx, self.start, self.end, self.path = idx, start, end, path
         self.done = 0
         self.resp = None              # 当前连接的响应（看门狗据此强关）
@@ -64,6 +80,8 @@ class _Seg:
 
     @property
     def remaining(self):
+        if self.end is None:
+            return 10**18
         return self.end - (self.start + self.done) + 1
 
 
@@ -97,13 +115,11 @@ def safe_name(name: str) -> str:
     return s[:150]
 
 
-_BOOT_TS = time.time()
-
-
 class DownloadManager:
-    def __init__(self, base_dir: Path, store=None):
+    def __init__(self, base_dir: Path, store=None, installer_protector=None):
         self.base_dir = Path(base_dir)
         self.store = store
+        self._installer_protector = installer_protector
         self.items: dict[str, dict] = {}
         self.lock = threading.Lock()
         self._responses: dict[str, list] = {}     # did -> [response]（取消/暂停时强关）
@@ -127,26 +143,54 @@ class DownloadManager:
                     self._max_concurrent = max(0, min(20, int(raw_mc)))
             except (TypeError, ValueError):
                 self._max_concurrent = 3
-        # 延迟清扫：启动 3 分钟后删除下载目录里的更新安装包残留
-        # （刚装的版本已确认运行；此后新下载的安装包 mtime 更新，不受影响）
+        # 延迟清扫：启动 3 分钟后清理下载目录里确认过期的更新安装包残留
+        # （当前有效待安装文件与刚下载的文件都会跳过）
         threading.Thread(target=self._delayed_installer_sweep, daemon=True).start()
         # 下载持久化恢复：未完成的标记中断；下载目录孤儿文件恢复为本地记录
         if store is not None:
             threading.Thread(target=self._load_persisted, daemon=True,
                              name="dl-restore").start()
 
-    def _delayed_installer_sweep(self) -> None:
-        time.sleep(180)
+    def _protected_installers(self) -> set[str] | None:
+        """当前待安装更新文件名（小写）；判断失败返回 None，表示保守跳过清扫。"""
+        if not callable(self._installer_protector):
+            return set()
+        try:
+            names = self._installer_protector() or ()
+            return {str(x).lower() for x in names if str(x)}
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _sweep_installers(self, min_age: float) -> None:
+        """只清理闲置超过 min_age 的旧安装包，排除待安装文件与活跃任务目标。"""
+        protected = self._protected_installers()
+        if protected is None:
+            return
+        cutoff = time.time() - max(0.0, float(min_age))
+        with self.lock:
+            active_paths = {str(e.get("path") or "").lower()
+                            for e in self.items.values()
+                            if e.get("state") not in ("done", "cancelled", "failed")}
         try:
             d = self.download_dir()
             for f in d.glob("MODXZ-*.exe"):
                 try:
-                    if f.name.lower() != "modxz.exe":
-                        f.unlink(missing_ok=True)
+                    lname = f.name.lower()
+                    if lname == "modxz.exe" or lname in protected:
+                        continue
+                    if str(f).lower() in active_paths:
+                        continue
+                    if f.stat().st_mtime > cutoff:
+                        continue
+                    f.unlink(missing_ok=True)
                 except OSError:
                     pass
         except Exception:  # noqa: BLE001
             pass
+
+    def _delayed_installer_sweep(self) -> None:
+        time.sleep(180)
+        self._sweep_installers(INSTALLER_SWEEP_AGE)
 
     def download_dir(self) -> Path:
         custom = ""
@@ -224,7 +268,8 @@ class DownloadManager:
         except Exception:  # noqa: BLE001
             pass
 
-    def start(self, url: str, name: str = "", size: int = 0, mod_id: int | None = None) -> tuple[str, bool]:
+    def start(self, url: str, name: str = "", size: int = 0, mod_id: int | None = None,
+              strict_hosts: list | None = None) -> tuple[str, bool]:
         url = (url or "").strip()
         if not self._allowed(url):
             raise ValueError("仅支持 http/https 链接")
@@ -250,6 +295,7 @@ class DownloadManager:
                  "started_at": int(time.time()),
                  "needs_probe": not size,
                  "_want_size": int(size or 0),
+                 "strict_hosts": list(strict_hosts or []),
                  "mod_id": int(mod_id) if mod_id else None}
         with self.lock:
             self.items[did] = entry
@@ -431,14 +477,24 @@ class DownloadManager:
         active_ids, active_paths = keep_ids, keep_paths
         d = self.download_dir()
         try:
-            # 更新安装包残留：启动 60 秒前就在的 MODXZ-*.exe = 已安装完的旧包，删除
-            boot = _BOOT_TS - 60
-            for f in d.glob("MODXZ-*.exe"):
-                try:
-                    if f.name.lower() != "modxz.exe" and f.stat().st_mtime < boot:
+            # 更新安装包残留：只清闲置超过 INSTALLER_SWEEP_AGE 的旧包；
+            # 当前待安装文件与活跃任务目标一律保留。
+            protected = self._protected_installers()
+            if protected is not None:
+                cutoff = time.time() - INSTALLER_SWEEP_AGE
+                active_lower = {str(p).lower() for p in active_paths if p}
+                for f in d.glob("MODXZ-*.exe"):
+                    try:
+                        lname = f.name.lower()
+                        if lname == "modxz.exe" or lname in protected:
+                            continue
+                        if str(f).lower() in active_lower:
+                            continue
+                        if f.stat().st_mtime > cutoff:
+                            continue
                         f.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                    except OSError:
+                        pass
             # 旧式残留（≤1.49.11 直接写在下载目录的 .part/.part.sN）：只清非活跃任务
             for f in d.glob("*.part*"):
                 name = f.name
@@ -739,21 +795,26 @@ class DownloadManager:
 
     def _route_order(self, e: dict) -> list:
         """返回 (标签, opener) 的尝试顺序。支持 meta dl_route=auto|direct|proxy。"""
-        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        _sh = _StrictHostRedirect(e.get("strict_hosts") or ()) if e.get("strict_hosts") else None
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}), *([_sh] if _sh else []))
         # 代理地址：优先用户自定义，其次系统代理（Clash/V2Ray 等）；都没有则为空
-        custom = (self.store.get_meta("dl_proxy_url") or "").strip()
+        custom = ""
+        if self.store is not None:
+            custom = (self.store.get_meta("dl_proxy_url") or "").strip()
         if custom:
             proxied = urllib.request.build_opener(urllib.request.ProxyHandler(
-                {"http": custom, "https": custom}))
+                {"http": custom, "https": custom}), *([_sh] if _sh else []))
             has_proxy = True
         else:
-            proxied = urllib.request.build_opener()
+            proxied = urllib.request.build_opener(*([_sh] if _sh else []))
             try:
                 px = urllib.request.getproxies()
             except Exception:  # noqa: BLE001
                 px = {}
             has_proxy = bool(px.get("https") or px.get("http"))
-        mode = (self.store.get_meta("dl_route") or "auto").strip().lower()
+        mode = "auto"
+        if self.store is not None:
+            mode = (self.store.get_meta("dl_route") or "auto").strip().lower()
         if mode == "proxy":
             return [("代理", proxied)] if has_proxy else [("直连", direct)]
         if mode == "direct":
@@ -937,19 +998,46 @@ class DownloadManager:
                 if "text/html" in ct:
                     raise ValueError("返回的是网页而非文件")
                 want = int(e.get("_want_size") or 0)
+                expected = int(e.get("size") or 0)
                 cl = r.headers.get("Content-Length")
-                size = e["size"] = int(cl) if cl and cl.isdigit() else (e["size"] or 0)
+                cl_size = int(cl) if cl and cl.isdigit() else 0
+                size = cl_size or expected
+                if size:
+                    e["size"] = size
                 if size and size < 1024:
                     raise ValueError(f"返回内容过小（{size} 字节），可能是错误页")
+                if expected and size and abs(size - expected) > max(65536, expected * 0.02):
+                    raise ValueError(f"文件大小不符：期望 {expected} 字节，实际 {size} 字节（可能被截断）")
                 if want and size and abs(size - want) > max(65536, want * 0.02):
                     raise ValueError(f"文件大小不符：期望 {want} 字节，实际 {size} 字节（可能被截断）")
-                if size >= MULTI_MIN and (r.headers.get("Accept-Ranges", "").lower() == "bytes"):
-                    self._multi_segment(opener, e, part, url, size, via=via)
+                if cl_size >= MULTI_MIN and (r.headers.get("Accept-Ranges", "").lower() == "bytes"):
+                    self._multi_segment(opener, e, part, url, cl_size, via=via)
+                    size = cl_size
                 else:
                     e["phase"] = "下载中"
                     e["rate_bps"] = 0
-                    seg = _Seg(0, 0, size - 1 if size else 0, str(part))
+                    # 只有响应给出 Content-Length 才设固定上界；否则一直读到 EOF，
+                    # 再按实际字节数校验，避免把超长响应截断在预期大小处误报完成。
+                    seg = _Seg(0, 0, (cl_size - 1) if cl_size else None, str(part))
                     self._seg_worker(opener, e, url, seg, use_range=False)
+                    if self._stopped(e):
+                        raise _Cancelled()      # 暂停/取消：不能把部分内容当成品
+                    actual = seg.done
+                    if cl_size:
+                        if actual != cl_size:
+                            raise ValueError(f"下载不完整：{actual}/{cl_size} 字节")
+                        size = cl_size
+                    else:
+                        if expected and actual != expected:
+                            raise ValueError(
+                                f"文件大小不符：期望 {expected} 字节，实际 {actual} 字节"
+                                f"（响应无 Content-Length）")
+                        size = actual
+                        e["done"] = actual
+                    if size < 1024:
+                        raise ValueError(f"返回内容过小（{size} 字节），可能是错误页")
+                    if want and abs(size - want) > max(65536, want * 0.02):
+                        raise ValueError(f"文件大小不符：期望 {want} 字节，实际 {size} 字节（可能被截断）")
                 self._assemble(part, e)
                 head = part.open("rb").read(8)
                 fname = Path(e["path"]).name.lower()
@@ -959,6 +1047,8 @@ class DownloadManager:
                 if not valid:
                     raise ValueError("下载内容不是有效的压缩包")
                 os.replace(part, e["path"])
+                e["size"] = int(size)
+                e["done"] = int(size)
                 e["phase"] = "完成"
             finally:
                 self._unreg(e["id"], r)
@@ -1124,13 +1214,25 @@ class DownloadManager:
         fails = 0
         while True:
             if self._stopped(e):
-                raise _Cancelled()
+                return                      # 暂停/取消：线程安静退出
             before = seg.done
             try:
                 self._seg_attempt(opener, e, url, seg, sp, use_range, inplace, chunk)
             except _Cancelled:
                 return                      # 暂停/取消：线程安静退出，进度已落盘
             except Exception:  # noqa: BLE001  断线/超时 → 从已下载字节续传重试
+                if not use_range:
+                    # 无 Range 的重试会从字节 0 重新请求：必须清空临时文件并归零计数，
+                    # 否则追加写入会把整文件再拼一遍。
+                    try:
+                        with open(sp, "wb"):
+                            pass
+                    except OSError:
+                        pass
+                    with self.lock:
+                        e["done"] = max(0, int(e.get("done") or 0) - seg.done)
+                        seg.done = 0
+                    seg.last_progress = time.time()
                 fails += 1
                 if fails > max_retry:
                     raise
@@ -1149,7 +1251,7 @@ class DownloadManager:
     def _seg_attempt(self, opener, e: dict, url: str, seg: _Seg, sp: Path,
                      use_range: bool, inplace: bool = False, chunk: int = CHUNK_SLOW) -> None:
         start = seg.start + seg.done
-        if start > seg.end:
+        if seg.end is not None and start > seg.end:
             return
         headers = {"User-Agent": UA}
         if use_range:
@@ -1179,11 +1281,14 @@ class DownloadManager:
                         # 界内判定 + 写盘 + 计数必须在同一把锁里：否则切段瞬间
                         # （big.end 被改小）本线程可能多写一段，与新段重叠 → 文件被拼坏
                         with self.lock:
-                            room = seg.end + 1 - (seg.start + seg.done)
-                            if room <= 0:
-                                break           # 本段被再次切分 → 到界即停
-                            if len(buf) > room:
-                                buf = buf[:room]
+                            if seg.end is None:
+                                room = len(buf)       # 未知总长：连续写入，不设上界
+                            else:
+                                room = seg.end + 1 - (seg.start + seg.done)
+                                if room <= 0:
+                                    break           # 本段被再次切分 → 到界即停
+                                if len(buf) > room:
+                                    buf = buf[:room]
                             if inplace:
                                 fobj.seek(seg.start + seg.done)
                             fobj.write(buf)
@@ -1209,6 +1314,5 @@ class DownloadManager:
 
     def _assemble(self, part: Path, e: dict) -> None:
         pass
-
 
 

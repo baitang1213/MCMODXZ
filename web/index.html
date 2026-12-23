@@ -1279,26 +1279,29 @@ async function refreshCharCnFromSettings() {
   btn.disabled = true; btn.textContent = "更新中…";
   const hint = $("#charNameRefreshHint");
   if (hint) hint.textContent = "正在从 BWiki 搜索当前游戏的角色中文名…";
-  let filled = 0;
+  let updated = 0, unchanged = 0, notfound = 0, failed = 0;
   try {
     if (!S.stats) await loadStats();
     const cats = (S.stats && S.stats.categories) || [];
     for (const c of cats) {
-      if (!c.name || c.name === "未分类" || charCn(c.name) || !/[A-Za-z]/.test(c.name)) continue;
+      if (!c.name || c.name === "未分类" || !/[A-Za-z]/.test(c.name)) continue;
+      // 静态表里的已知角色不再强刷，避免 BWiki 英文索引缺失导致误报“未找到”
+      if (CHAR_CN[S.game] && CHAR_CN[S.game][c.name]) continue;
+      const oldv = charCn(c.name);
       try {
-        const r = await api(`/api/char_cn?game=${encodeURIComponent(S.game)}&name=${encodeURIComponent(c.name)}&_=${Date.now()}`);
+        const r = await api(`/api/char_cn?game=${encodeURIComponent(S.game)}&name=${encodeURIComponent(c.name)}&force=1&_=${Date.now()}`);
         if (r && r.name) {
-          (CHAR_CN[S.game] = CHAR_CN[S.game] || {})[c.name] = r.name;
-          rememberCharCn(c.name, r.name);
-          filled++;
-        }
-      } catch (e) {}
+          if (oldv === r.name) unchanged++;
+          else { (CHAR_CN[S.game] = CHAR_CN[S.game] || {})[c.name] = r.name; rememberCharCn(c.name, r.name); updated++; }
+        } else if (r && r.failed) { failed++; }
+        else { notfound++; }
+      } catch (e) { failed++; }
       await new Promise(r => setTimeout(r, 180));
     }
     await loadStats();
-    const msg = filled ? `已更新 ${filled} 个角色中文名` : "没有发现可更新的角色中文名";
+    const msg = `已更新 ${updated} 个，未变 ${unchanged} 个，未找到 ${notfound} 个，失败 ${failed} 个`;
     if (hint) hint.textContent = msg;
-    toast(msg, filled ? "ok" : "");
+    toast(msg, failed ? "err" : (updated ? "ok" : ""));
   } finally {
     btn.disabled = false; btn.textContent = old;
   }
@@ -2970,6 +2973,7 @@ async function saveAllSettings() {
     if (r && r.dl_rate_limit_kb != null) $("#setDlRate").value = r.dl_rate_limit_kb;
     await loadStats();
     renderTable(); nxRender();
+    if (typeof mdRender === "function") mdRender();
     setSettingsDirty(false);
     toast("设置已保存", "ok");
   } catch (e) { toast(e.message, "err"); }
@@ -3034,28 +3038,41 @@ $("#setThreadsSave").onclick = async () => {
     toast(v === 0 ? "已切换为自动探测最优线程数" : `抓取并发线程数已设为 ${v}`, "ok");
   } catch (e) { toast(e.message, "err"); }
 };
+let UPDATE_OFFER = null;
+let _updCountdown = null;
+function clearUpdateState() {
+  UPDATE_OFFER = null;
+  S.updInstallerPath = null;
+  clearInterval(_updCountdown); _updCountdown = null;
+  const bar = $("#updBar"); if (bar) bar.classList.add("hidden");
+}
 async function checkUpdate(auto) {
   try {
     const r = await api("/api/update/check");
     const bar = $("#updBar"), hint = $("#updHint"), vst = $("#setVersionStatus");
+    // 并发检查：本次结果已被后续检查取代，不能清掉新检查的提示
+    if (r.superseded) return;
     if (!r.configured) {
+      clearUpdateState();
       if (hint) hint.textContent = "未配置更新清单地址";
       if (vst) vst.textContent = "未配置更新源";
       if (!auto) toast("未配置更新清单地址（在上方填写并保存后生效）", "warn");
       return;
     }
     if (r.error) {
+      clearUpdateState();
       if (hint) hint.textContent = `检查失败：${r.error}`;
       if (vst) vst.textContent = "检查失败";
       if (!auto) toast("检查更新失败：" + r.error, "err");
       return;
     }
     if (r.newer) {
+      UPDATE_OFFER = { latest: r.latest, sha256: r.sha256, token: r.token, filename: r.filename, size: r.size };
       if (vst) vst.textContent = `发现新版本 ${r.latest}`;
       $("#updText").textContent = `发现新版本 ${r.latest}（当前 ${r.current}）${r.notes ? "：" + r.notes : ""}`;
       $("#updBtn").onclick = async () => {
         try {
-          await post("/api/downloads/start", { url: r.url, name: `MODXZ-安装程序-v${r.latest}.exe` });
+          await post("/api/downloads/start", { url: r.url, name: r.filename || `MODXZ-安装程序-v${r.latest}.exe`, size: r.size || 0, update_token: r.token || "" });
           toast("新版本安装包已加入下载队列，完成后打开下载文件夹运行安装", "ok");
           openDlModal();
         } catch (e) { toast(e.message, "err"); }
@@ -3063,12 +3080,15 @@ async function checkUpdate(auto) {
       bar.classList.remove("hidden");
       if (hint) hint.textContent = `线上最新 ${r.latest}`;
     } else {
-      bar.classList.add("hidden");
+      clearUpdateState();
       if (hint) hint.textContent = `已是最新版本（${r.current}）`;
       if (vst) vst.textContent = "已是最新版本";
       if (!auto) toast(`已是最新版本（${r.current}）`, "ok");
     }
-  } catch (e) { if (!auto) toast(e.message, "err"); }
+  } catch (e) {
+    clearUpdateState();
+    if (!auto) toast(e.message, "err");
+  }
 }
 $("#updClose").onclick = () => { clearInterval(_updCountdown); $("#updBar").classList.add("hidden"); };
 $("#setUpdateSave").onclick = async () => {
@@ -3348,7 +3368,6 @@ setInterval(() => {
     startPolling(true);   // 常驻监视：后台触发的任务也能实时更新界面
     checkUpdate(true);   // 启动静默检查新版本（结果只写内部状态，不显示界面）
     /* 更新安装包下载完成 → 横幅变"立即安装"（全自动更新闭环的最后一步） */
-    let _updCountdown = null;
     function updReadyUI(pth) {
       const tx = $("#updText"), bn = $("#updBtn");
       if (!tx || !bn) return;
@@ -3366,22 +3385,18 @@ setInterval(() => {
     }
     async function runInstall(pth) {
       try {
-        await post("/api/update/install", { path: pth });
+        await post("/api/update/install", { path: pth, token: UPDATE_OFFER ? UPDATE_OFFER.token : "" });
         toast("安装器已启动，应用将自动退出并在安装完成后重启", "ok");
       } catch (e) { toast(e.message, "err"); }
     }
     setInterval(async () => {
       try {
-        if (S.updInstallerPath) return;                  // 已就绪，不再轮询
-        try {
-          const dk = await api("/api/update/downloaded");
-          if (dk.path) { S.updInstallerPath = dk.path; updReadyUI(dk.path); return; }
-        } catch (e) { /* 忽略 */ }
-        const d = await api("/api/downloads");
-        const hit = (d.downloads || []).find(x =>
-          x.state === "done" && /^modxz-.*\.exe$/i.test(x.name || "")
-          && !x.name.includes("安装程序-v"));               // 排除历史手动下载
-        if (hit && hit.path) { S.updInstallerPath = hit.path; updReadyUI(hit.path); }
+        if (S.updInstallerPath) return;
+        const dk = await post("/api/update/downloaded", {});
+        if (dk.path && UPDATE_OFFER && dk.sha256 === UPDATE_OFFER.sha256
+            && String(dk.version) === String(UPDATE_OFFER.latest)) {
+          S.updInstallerPath = dk.path; updReadyUI(dk.path);
+        }
       } catch (e) { /* 轮询失败忽略 */ }
     }, 3000);
     if (location.hash === "#nexus") {
@@ -3398,4 +3413,3 @@ setInterval(() => {
 </script>
 </body>
 </html>
-

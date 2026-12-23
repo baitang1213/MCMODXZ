@@ -13,18 +13,24 @@ CHAR_CN_PATH = {"wuwa": "wutheringwaves", "zzz": "zzz", "nte": "yh", "silver": "
 _CACHE: dict = {}
 
 
-def lookup_char_cn(game: str, name: str, retries: int = 3, timeout: float = 10.0) -> str:
-    """BWiki 搜索角色页，从「全名/本名 XXXX（English）」里取中文名。失败重试、不缓存失败。"""
+def lookup_char_cn_status(game: str, name: str, retries: int = 3, timeout: float = 10.0,
+                          force: bool = False) -> dict:
+    """查询角色中文名，返回 {"name", "source", "failed", "error"}。
+
+    force=True 会绕过模块内 _CACHE；source 可区分 cache/bwiki/eryou/not_found/error。
+    网络失败不会伪装成“未找到”。
+    """
     name = (name or "").strip()
-    if not name:
-        return ""
     key = (game, name)
-    if _CACHE.get(key):
-        return _CACHE[key]
+    if not name:
+        return {"name": "", "source": "not_found", "failed": False, "error": None}
+    if not force and _CACHE.get(key):
+        return {"name": _CACHE[key], "source": "cache", "failed": False, "error": None}
     path = CHAR_CN_PATH.get(game)
     if not path:
-        return ""
+        return {"name": "", "source": "not_found", "failed": False, "error": None}
     out = ""
+    err = ""
     for attempt in range(max(1, retries)):
         try:
             u = ("https://wiki.biligame.com/" + path + "/api.php?action=query&list=search&srsearch="
@@ -32,29 +38,38 @@ def lookup_char_cn(game: str, name: str, retries: int = 3, timeout: float = 10.0
             req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
             data = json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace"))
             arr = (data.get("query") or {}).get("search") or []
-            if arr:
-                for hit in arr[:5]:
-                    sn = _html.unescape(re.sub(r"<[^>]+>", "", hit.get("snippet") or ""))
-                    m = re.search(r"(?:全名/本名|全名|本名)\s*(.+?)[（(]", sn)
-                    if m:
-                        out = m.group(1).strip()
-                        break
-                if not out and arr[0].get("title"):
-                    out = str(arr[0]["title"])
+            for hit in arr[:5]:
+                sn = _html.unescape(re.sub(r"<[^>]+>", "", hit.get("snippet") or ""))
+                m = re.search(r"(?:全名/本名|全名|本名)\s*(.+?)[（(]", sn)
+                if m:
+                    out = m.group(1).strip()
+                    break
+            if not out and arr and arr[0].get("title"):
+                out = str(arr[0]["title"])
             if out:
                 break
-        except Exception:  # noqa: BLE001
-            out = ""
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {str(e)[:160]}"
         if attempt + 1 < retries:
             time.sleep(0.5 * (attempt + 1))
     if not out and game == "silver":
         try:
             out = _lookup_silver_eryou(name)
-        except Exception:  # noqa: BLE001
-            out = ""
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {str(e)[:160]}"
     if out:
         _CACHE[key] = out
-    return out
+        return {"name": out, "source": "bwiki" if not (game == "silver" and out) else "eryou",
+                "failed": False, "error": None}
+    return {"name": "", "source": "error" if err else "not_found",
+            "failed": bool(err), "error": err or None}
+
+
+def lookup_char_cn(game: str, name: str, retries: int = 3, timeout: float = 10.0,
+                   force: bool = False) -> str:
+    """兼容旧调用；需要区分错误/未找到时使用 lookup_char_cn_status。"""
+    st = lookup_char_cn_status(game, name, retries=retries, timeout=timeout, force=force)
+    return st.get("name") or ""
 
 
 _SILVER_INDEX = None
@@ -89,4 +104,3 @@ def _lookup_silver_eryou(name: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     return ""
-

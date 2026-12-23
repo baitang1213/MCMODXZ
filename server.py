@@ -2,6 +2,7 @@
 """本地 HTTP 服务：REST 接口 + 静态页面。仅监听 127.0.0.1。"""
 from __future__ import annotations
 
+import collections
 import csv
 import hashlib
 import html
@@ -12,6 +13,7 @@ import re
 import secrets
 import sys
 import sqlite3
+import stat
 import subprocess
 import threading
 import time
@@ -29,59 +31,41 @@ from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
                    files_sig, iso_utc, normalize_published, sort_files)
 from thumb_cache import size_url, small_url
 from tasks import TaskBusy, TaskManager
-from char_cn_lookup import lookup_char_cn
+from char_cn_lookup import lookup_char_cn_status
 from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout)
 
 
 
-def _close_edge_app_window() -> None:
-    """关掉本应用的 Edge --app 窗口（专用 app_window 配置；别动用户的日常浏览器）。"""
+def _close_edge_app_window(profile: Path) -> None:
+    """只关掉本实例 profile（data/app_window）对应的 Edge 窗口，不误伤其它进程。"""
     try:
-        ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
-              "Where-Object { $_.CommandLine -like '*app_window*' } | "
-              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                       capture_output=True, timeout=20,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        from edge_window import close_edge_window
+        close_edge_window(profile)
     except Exception:  # noqa: BLE001
         pass
 
 
 def _cleanup_temp_profiles() -> None:
-    """退出时清理本项目测试脚本遗留的临时浏览器 profile（按前缀 + 特征识别）。"""
+    """退出时清理本项目自己创建、已无人使用的临时浏览器 profile。"""
     try:
-        import tempfile, shutil
-        from pathlib import Path
-        tmp = Path(tempfile.gettempdir())
-        prefixes = ("edgecdp", "edgeshot", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
-        markers = ("Local State", "Autofill", "Default")
-        removed = 0
-        for p in tmp.iterdir():
-            try:
-                if not p.is_dir() or not p.name.startswith(prefixes):
-                    continue
-                if not any((p / m).exists() for m in markers):
-                    continue
-                shutil.rmtree(p, ignore_errors=True)
-                removed += 1
-            except Exception:  # noqa: BLE001
-                pass
-        if removed:
-            print(f"[i] 退出清理：已删除 {removed} 个临时浏览器 profile")
+        from temp_profile import cleanup_temp_profiles as _ctp
+        n = _ctp()
+        if n:
+            print(f"[i] 退出清理：已删除 {n} 个临时浏览器 profile")
     except Exception as e:  # noqa: BLE001
         print(f"[i] 退出清理跳过：{e}")
 
 
-def _shutdown_after_reply() -> None:
+def _shutdown_after_reply(profile: Path) -> None:
     """先让 /api/shutdown 的响应发完，再关窗口并退出进程。"""
     try:
-        _close_edge_app_window()
+        _close_edge_app_window(profile)
     finally:
         _cleanup_temp_profiles()
         os._exit(0)
 
 
-APP_VERSION = "1.52.99"
+APP_VERSION = "1.53.4"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -97,9 +81,9 @@ _CHAR_CN_CACHE: dict = {}
 _CHAR_CN_PATH = {"wuwa": "wutheringwaves", "zzz": "zzz", "nte": "yh", "silver": "silverpalace", "azur": "ap"}
 
 
-def _lookup_char_cn(game: str, name: str) -> str:
-    """BWiki 角色名查询（带重试与成功缓存）。"""
-    return lookup_char_cn(game, name)
+def _lookup_char_cn(game: str, name: str, force: bool = False) -> dict:
+    """BWiki 角色名查询；返回 name/source/failed/error。"""
+    return lookup_char_cn_status(game, name, force=force)
 
 
 def _manifest_urls(override: str = "") -> list:
@@ -113,8 +97,124 @@ def _manifest_urls(override: str = "") -> list:
 
 
 def _vkey(v: str) -> list:
-    nums = [int(x) for x in re.findall(r"\d+", str(v)[:16])]
-    return (nums + [0, 0, 0])[:3]
+    nums = [int(x) for x in re.findall(r"[0-9]+", str(v)[:32])][:8]
+    return (nums + [0] * 8)[:8]
+
+
+_UPDATE_HOSTS = {"gitee.com", "github.com", "raw.githubusercontent.com", "cdn.jsdelivr.net",
+                 "objects.githubusercontent.com", "release-assets.githubusercontent.com", "foruda.gitee.com"}
+
+
+def _valid_version(v: str) -> bool:
+    return bool(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", str(v or "")))
+
+
+def _valid_sha256(s: str) -> bool:
+    t = (s or "").strip().lower()
+    return bool(re.fullmatch(r"[0-9a-f]{64}", t)) and set(t) != {"0"}
+
+
+def _trusted_update_url(u: str) -> bool:
+    try:
+        p = urllib.parse.urlsplit(str(u))
+        return (p.scheme == "https" and (p.hostname or "").lower() in _UPDATE_HOSTS
+                and p.username is None and p.password is None and p.port in (None, 443))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class _StrictUpdateRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _trusted_update_url(newurl):
+            raise ValueError("untrusted update redirect: " + str(newurl)[:200])
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _check_update_redirect_chain(url: str) -> tuple[bool, str]:
+    """预检更新 URL 重定向链，返回 (allowed, reason)。
+
+    直连与系统代理都会尝试；仅当重定向目标不可信时 allowed=False。
+    网络暂不可达（两种线路都失败）返回 (True, "unreachable")，由实际下载阶段的
+    _StrictHostRedirect 继续强制白名单，避免代理环境或临时网络故障隐藏更新。
+    """
+    if not _trusted_update_url(url):
+        return False, "invalid_manifest_url"
+    openers = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({}), _StrictUpdateRedirect()),
+        urllib.request.build_opener(_StrictUpdateRedirect()),   # 使用系统/环境代理
+    )
+    for op in openers:
+        try:
+            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+            with op.open(req, timeout=15) as r:
+                final = r.geturl()
+            if _trusted_update_url(final):
+                return True, "ok"
+            return False, "invalid_manifest_redirect"
+        except ValueError as ex:
+            msg = str(ex)
+            if "untrusted update redirect" in msg or "redirect host not allowed" in msg:
+                return False, "invalid_manifest_redirect"
+        except Exception:  # noqa: BLE001  网络/HTTP 错误：换下一条线路
+            pass
+    return True, "unreachable"
+
+
+def _validate_update_redirect_chain(url: str) -> str:
+    """预检更新 URL 的每一跳重定向；可信（或网络暂不可达）返回 URL，目标不可信返回空串。"""
+    allowed, _reason = _check_update_redirect_chain(url)
+    return url if allowed else ""
+
+
+def _manifest_invalid_reason(data: dict) -> str:
+    """校验单份更新清单；有效返回空串，否则返回 invalid_manifest_* 原因。"""
+    latest = str(data.get("version") or "")
+    sha = str(data.get("sha256") or "").strip().lower()
+    url = str(data.get("url") or "")
+    size_raw = data.get("size")
+    if not _valid_version(latest):
+        return "invalid_manifest_version"
+    if not _valid_sha256(sha):
+        return "invalid_manifest_sha"
+    if not (type(size_raw) is int and size_raw > 0):
+        return "invalid_manifest_size"
+    if not _trusted_update_url(url):
+        return "invalid_manifest_url"
+    if not _validate_update_redirect_chain(url):
+        return "invalid_manifest_redirect"
+    return ""
+
+
+def _select_valid_manifest(candidates: list[dict]) -> tuple[dict | None, str]:
+    """按版本号从高到低逐份校验，返回首个有效清单；全部无效时返回 (None, 首个原因)。"""
+    ordered = sorted(
+        candidates, key=lambda d: _vkey(str(d.get("version") or "")), reverse=True)
+    reason = ""
+    for data in ordered:
+        r = _manifest_invalid_reason(data)
+        if r:
+            reason = reason or r
+            continue
+        return data, ""
+    return None, reason
+
+
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _is_link_or_reparse(path) -> bool:
+    try:
+        if Path(path).is_symlink():
+            return True
+        st = os.stat(path, follow_symlinks=False)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    except OSError:
+        return True
 
 
 def copy_text_to_clipboard(text: str) -> bool:
@@ -350,9 +450,29 @@ class AppContext:
         # 每次启动生成一次性会话令牌：页面从 / 注入，之后所有 /api/* 写操作都要带上。
         # 目的：即使本机有别的网页/程序能连到 127.0.0.1，也拿不到令牌，无法操控应用。
         self.token = secrets.token_urlsafe(24)
+        # 更新状态：只在本次进程内存里，重启即清；锁保护 pending / hash cache
+        self.update_lock = threading.RLock()
+        self.update_pending = None
+        self.update_hash_cache = collections.OrderedDict()
+        self.update_check_epoch = 0
         self.downloads = DownloadManager(
             Path(downloads_dir) if downloads_dir else Path(web_dir).parent / "downloads",
-            store)
+            store, installer_protector=self._protected_installer_names)
+
+    def _protected_installer_names(self) -> set[str]:
+        """当前仍在有效期待安装窗口内的安装包文件名（延迟清扫必须保留）。"""
+        with self.update_lock:
+            p = self.update_pending
+            if not p:
+                return set()
+            try:
+                expires = int(p.get("expires_at") or 0)
+            except (TypeError, ValueError):
+                return set()
+            if time.time() > expires:
+                return set()
+            name = str(p.get("filename") or "")
+            return {name} if name else set()
 
     def nexus(self, game: str = "wuwa") -> NexusClient:
         if self.nexus_factory is None:
@@ -735,16 +855,21 @@ def make_handler(ctx: AppContext):
                 if path == "/favicon.ico":
                     return self._bytes(b"", "image/x-icon", 204)
                 if path == "/api/update/check":
+                    # 所有检查都会让旧 pending/claim/倒计时状态失效；失败路径不清空导致复用
+                    with ctx.update_lock:
+                        ctx.update_check_epoch += 1
+                        epoch = ctx.update_check_epoch
+                        ctx.update_pending = None
+                        ctx.update_hash_cache.clear()
                     override = (ctx.store.get_meta("update_url") or "").strip()
                     urls = _manifest_urls(override)
                     if not urls:
                         return self._json({"configured": False, "current": APP_VERSION})
-                    best = None
+                    candidates = []
                     errors = []
                     for manifest_url in urls:
                         data = None
                         err = ""
-                        # 直连优先，失败再试系统代理（Gitee/GitHub 在不同网络下各有可达路径）
                         for opn in (urllib.request.build_opener(urllib.request.ProxyHandler({})),
                                     urllib.request.build_opener()):
                             try:
@@ -756,27 +881,56 @@ def make_handler(ctx: AppContext):
                             except Exception as ex:  # noqa: BLE001
                                 err = f"{type(ex).__name__}: {str(ex)[:60]}"
                         if isinstance(data, dict):
-                            ver = str(data.get("version") or "")
-                            if best is None or _vkey(ver) > _vkey(best.get("version", "")):
-                                best = data
+                            candidates.append(data)
                         else:
                             errors.append(f"{urllib.parse.urlsplit(manifest_url).netloc}: {err}")
+                    # 逐份校验后再从有效清单里选版本最高者；无效首选不遮挡有效备用源
+                    candidates.sort(
+                        key=lambda d: _vkey(str(d.get("version") or "")), reverse=True)
+                    best, best_reason = _select_valid_manifest(candidates)
                     if best is None:
+                        if candidates:
+                            top_latest = str(candidates[0].get("version") or "")
+                            reason = best_reason or "invalid_manifest"
+                            return self._json({"configured": True, "current": APP_VERSION,
+                                               "latest": top_latest, "newer": False,
+                                               "reason": reason,
+                                               "error": "更新清单无效：" + reason})
                         return self._json({"configured": True, "current": APP_VERSION,
                                            "error": "清单不可达 " + "; ".join(errors)[:200]})
                     latest = str(best.get("version") or "")
                     sha = str(best.get("sha256") or "").strip().lower()
+                    url = str(best.get("url") or "")
+                    size_raw = best.get("size")
                     newer = _vkey(latest) > _vkey(APP_VERSION)
-                    if newer and len(sha) == 64:
-                        # 记住本次认可的安装包指纹，/api/update/install 时强校验
-                        ctx.store.set_meta("pending_update_version", latest)
-                        ctx.store.set_meta("pending_update_sha256", sha)
-                    return self._json({"configured": True, "current": APP_VERSION,
-                                       "latest": latest,
-                                       "newer": newer,
-                                       "notes": str(best.get("notes") or "")[:200],
-                                       "sha256": sha,
-                                       "url": str(best.get("url") or "")})
+                    with ctx.update_lock:
+                        if ctx.update_check_epoch != epoch:
+                            return self._json({"configured": True, "current": APP_VERSION,
+                                               "newer": False, "superseded": True,
+                                               "error": "更新检查已被新的检查取代"})
+                        ctx.update_pending = None
+                        ctx.update_hash_cache.clear()
+                        if newer:
+                            token = secrets.token_urlsafe(24)
+                            ctx.update_pending = {
+                                "check_id": secrets.token_urlsafe(12), "version": latest,
+                                "sha256": sha, "url": url,
+                                "filename": f"MODXZ-安装程序-v{latest}.exe",
+                                "size": int(size_raw), "token": token,
+                                "expires_at": int(time.time()) + 600, "claim": None,
+                                "checked_at": int(time.time()),
+                            }
+                            resp_update = {"token": ctx.update_pending["token"],
+                                           "filename": ctx.update_pending["filename"],
+                                           "size": ctx.update_pending["size"],
+                                           "expires_at": ctx.update_pending["expires_at"]}
+                        else:
+                            resp_update = {}
+                    resp = {"configured": True, "current": APP_VERSION, "latest": latest,
+                            "newer": bool(newer), "notes": str(best.get("notes") or "")[:200],
+                            "sha256": sha, "url": url}
+                    resp.update(resp_update)
+                    return self._json(resp)
 
                 if path == "/api/health":
                     try:
@@ -790,15 +944,20 @@ def make_handler(ctx: AppContext):
                 if path == "/api/char_cn":
                     _cg = self._g(qs, "game", "wuwa") or "wuwa"
                     _cn = self._g(qs, "name", "")
-                    _hit = ctx.store.char_cn_cache_get(_cg, _cn)
-                    if _hit:
-                        return self._json({"name": _hit})
-                    _got = _lookup_char_cn(_cg, _cn)
+                    _force = str(self._g(qs, "force", "") or "") == "1"
+                    if not _force:
+                        _hit = ctx.store.char_cn_cache_get(_cg, _cn)
+                        if _hit:
+                            return self._json({"name": _hit})
+                    _st = _lookup_char_cn(_cg, _cn, force=_force)
+                    _got = _st.get("name") or ""
+                    _failed = bool(_st.get("failed"))
                     if _got:
                         ctx.store.char_cn_cache_put(_cg, _cn, _got)
-                    else:
+                    elif not _failed:
                         ctx.store.char_cn_cache_miss(_cg, _cn)
-                    return self._json({"name": _got})
+                    return self._json({"name": _got, "source": _st.get("source") or "",
+                                       "failed": _failed, "error": _st.get("error")})
                 if path == "/api/stats":
                     _g = self._g(qs, "game", "wuwa") or "wuwa"
                     s = ctx.store.stats(_g)
@@ -906,7 +1065,15 @@ def make_handler(ctx: AppContext):
                     except (TypeError, ValueError):
                         mod_id = None
                     try:
-                        did, existed = ctx.downloads.start(url, name, size, mod_id)
+                        _strict = None
+                        _ut = str(body.get("update_token") or "")
+                        if _ut:
+                            with ctx.update_lock:
+                                _p = ctx.update_pending
+                                if _p and secrets.compare_digest(_ut, _p.get("token") or ""):
+                                    _strict = _UPDATE_HOSTS
+                        did, existed = ctx.downloads.start(url, name, size, mod_id,
+                                                            strict_hosts=_strict)
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                     except Exception as e:  # noqa: BLE001
@@ -948,53 +1115,146 @@ def make_handler(ctx: AppContext):
                     return self._resolve_folder(body)
                 if path == "/api/update/downloaded":
                     try:
-                        dd = Path(ctx.downloads.download_dir())
-                        cands = [(f, f.stat().st_mtime) for f in dd.glob("MODXZ-*.exe")
-                                 if f.name.lower() != "modxz.exe"]
-                        cands.sort(key=lambda x: -x[1])
-                        if cands:
-                            f = cands[0][0]
-                            return self._json({"path": str(f), "name": f.name,
-                                               "mtime": int(cands[0][1])})
+                        with ctx.update_lock:
+                            p = ctx.update_pending
+                            if not p or time.time() > int(p.get("expires_at") or 0):
+                                return self._json({})
+                            fname = p.get("filename") or ""
+                            sha0 = p.get("sha256") or ""
+                            size0 = int(p.get("size") or 0)
+                            ver = p.get("version") or ""
+                        f = Path(ctx.downloads.download_dir()) / fname
+                        if not f.is_file() or _is_link_or_reparse(str(f)):
+                            return self._json({})
+                        st = os.stat(str(f), follow_symlinks=False)
+                        if int(st.st_size) != size0:
+                            return self._json({})
+                        key = (str(f), int(st.st_size), int(st.st_mtime_ns))
+                        now = time.time()
+                        with ctx.update_lock:
+                            ent = ctx.update_hash_cache.get(key)
+                            if ent is not None and now - ent[0] <= 30:
+                                hit = ent[1]
+                                ctx.update_hash_cache.move_to_end(key)
+                            else:
+                                hit = None
+                        if hit is None:
+                            try:
+                                hit = _file_sha256(str(f))
+                            except OSError:
+                                return self._json({})
+                            with ctx.update_lock:
+                                ctx.update_hash_cache[key] = (time.time(), hit)
+                                ctx.update_hash_cache.move_to_end(key)
+                                while len(ctx.update_hash_cache) > 32:
+                                    ctx.update_hash_cache.popitem(last=False)
+                        if str(hit).lower() != sha0:
+                            return self._json({})
+                        with ctx.update_lock:
+                            if ctx.update_pending is not p:
+                                return self._json({})
+                        return self._json({"path": str(f), "name": fname,
+                                           "size": int(st.st_size), "sha256": str(hit).lower(),
+                                           "version": ver, "mtime": int(st.st_mtime)})
                     except Exception:  # noqa: BLE001
                         pass
                     return self._json({})
                 if path == "/api/update/install":
                     import subprocess as _sp
                     pth = str((body or {}).get("path") or "").strip()
-                    bn = os.path.basename(pth).lower()
-                    if not (pth and os.path.isfile(pth) and bn.startswith("modxz-")
-                            and bn.endswith(".exe")):
-                        return self._json({"error": "安装包路径无效"}, 400)
-                    # 只允许启动「下载目录」里的文件，杜绝任意路径 exe 执行
+                    token = str((body or {}).get("token") or "")
+                    with ctx.update_lock:
+                        p = ctx.update_pending
+                        if not p:
+                            return self._json({"error": "没有待安装的更新，请先检查更新"}, 400)
+                        if time.time() > int(p.get("expires_at") or 0):
+                            ctx.update_pending = None
+                            return self._json({"error": "更新凭证已过期，请重新检查更新"}, 400)
+                        if not token or not secrets.compare_digest(token, p.get("token") or ""):
+                            return self._json({"error": "更新凭证不匹配"}, 400)
+                        if p.get("claim"):
+                            return self._json({"error": "该更新正在安装中"}, 409)
+                        p["claim"] = secrets.token_urlsafe(8)
+                        claim = p["claim"]; check_id = p["check_id"]
+                        fname = p.get("filename") or ""; want = p.get("sha256") or ""
+                        size0 = int(p.get("size") or 0); vver = p.get("version") or ""
+
+                    def _release_claim():
+                        # claim 后的本地校验失败必须释放，避免后续重试一直 409
+                        with ctx.update_lock:
+                            if ctx.update_pending is p and p.get("claim") == claim:
+                                p["claim"] = None
+
+                    if not pth or os.path.basename(pth) != fname:
+                        _release_claim()
+                        return self._json({"error": "安装包文件名与待更新版本不符"}, 400)
                     try:
+                        real = Path(pth).resolve()
                         dl_dir = Path(ctx.downloads.download_dir()).resolve()
-                        if Path(pth).resolve().parent != dl_dir:
+                        if real.parent != dl_dir or not real.is_file():
+                            _release_claim()
                             return self._json({"error": "安装包必须位于下载目录内"}, 400)
                     except OSError:
+                        _release_claim()
                         return self._json({"error": "安装包路径无效"}, 400)
-                    # 清单里带 sha256 时强制校验，防止被替换的安装包被执行
-                    want = (ctx.store.get_meta("pending_update_sha256") or "").strip().lower()
-                    if len(want) == 64 and set(want) == {"0"}:
-                        want = ""      # 全 0 是伪造/占位指纹，按无指纹处理
-                    if len(want) == 64:
-                        h = hashlib.sha256()
+                    if _is_link_or_reparse(pth):
+                        _release_claim()
+                        return self._json({"error": "安装包不能是链接或重解析点"}, 400)
+                    try:
+                        st = os.stat(pth, follow_symlinks=False)
+                        if int(st.st_size) != size0:
+                            _release_claim()
+                            return self._json({"error": "安装包大小不匹配"}, 400)
+                        h = _file_sha256(pth)
+                    except OSError as e:  # noqa: BLE001
+                        _release_claim()
+                        return self._json({"error": f"读取安装包失败：{e}"}, 400)
+                    if h.lower() != want:
+                        with ctx.update_lock:
+                            ctx.update_pending = None
+                            ctx.update_hash_cache.clear()
+                        return self._json({"error": "安装包校验失败（sha256 不匹配），已拒绝运行"}, 400)
+                    # 哈希完成后回到锁内确认 claim 仍对应本次检查，且文件 stat 未变
+                    with ctx.update_lock:
+                        if (ctx.update_pending is not p or p.get("claim") != claim
+                                or p.get("check_id") != check_id):
+                            return self._json({"error": "更新状态已失效，请重新检查更新"}, 400)
                         try:
-                            with open(pth, "rb") as fh:
-                                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                                    h.update(chunk)
-                        except OSError as e:  # noqa: BLE001
-                            return self._json({"error": f"读取安装包失败：{e}"}, 400)
-                        if h.hexdigest().lower() != want:
-                            return self._json(
-                                {"error": "安装包校验失败（sha256 不匹配），已拒绝运行"}, 400)
+                            st2 = os.stat(pth, follow_symlinks=False)
+                            if int(st2.st_size) != size0 or int(st2.st_mtime_ns) != int(st.st_mtime_ns):
+                                _release_claim()
+                                return self._json({"error": "安装包在验证后被修改，已拒绝运行"}, 400)
+                        except OSError:
+                            _release_claim()
+                            return self._json({"error": "安装包不存在"}, 400)
+                        ctx.update_pending = None
+                        ctx.update_hash_cache.clear()
+                    # staging：把已验证文件先复制到受限目录，再校验副本并使用副本启动，缩窄 TOCTOU 窗口
+                    try:
+                        import shutil as _sh
+                        stage_dir = Path(ctx.store.path).parent / "update_staging"
+                        stage_dir.mkdir(parents=True, exist_ok=True)
+                        stage = stage_dir / fname
+                        _sh.copyfile(pth, stage)
+                        if _file_sha256(str(stage)).lower() != want:
+                            return self._json({"error": "安装包副本校验失败"}, 400)
+                    except Exception as e:  # noqa: BLE001
+                        return self._json({"error": f"准备安装副本失败：{e}"}, 500)
                     import threading as _th
                     def _launch():
-                        time.sleep(0.8)          # 给响应留出送达时间
+                        time.sleep(0.8)
                         try:
-                            _sp.Popen([pth, "--auto"])   # --auto：静默沿用旧目录，零交互
-                        except OSError:
-                            os.startfile(pth)            # 旧安装器兜底：交互式
+                            if _file_sha256(str(stage)).lower() != want:
+                                return
+                            try:
+                                _sp.Popen([str(stage), "--auto"])
+                            except OSError:
+                                try:
+                                    os.startfile(str(stage))
+                                except OSError:
+                                    pass
+                        except Exception:  # noqa: BLE001
+                            pass
                     _th.Timer(0.1, _launch).start()
                     return self._json({"ok": True, "message": "安装器已启动，应用将自动退出并在安装后重启"})
                 if path == "/api/downloads/delete":
@@ -1010,7 +1270,8 @@ def make_handler(ctx: AppContext):
                     except Exception as e:  # noqa: BLE001
                         return self._json({"error": f"打开文件夹失败：{e}"}, 500)
                 if path == "/api/shutdown":
-                    threading.Timer(0.8, _shutdown_after_reply).start()
+                    profile = Path(ctx.store.path).parent / "app_window"
+                    threading.Timer(0.8, _shutdown_after_reply, args=(profile,)).start()
                     return self._json({"ok": True, "bye": True})
                 if path == "/api/links/all":
                     return self._links_all(body)
@@ -1928,4 +2189,3 @@ def create_server(store: Store, client: GameBananaClient, tasks: TaskManager,
     ctx = AppContext(store, client, tasks, web_dir, exports_dir, nexus_factory,
                      downloads_dir, thumbs)
     return LocalServer((host, port), make_handler(ctx))
-

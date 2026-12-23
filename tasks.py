@@ -635,4 +635,3 @@ class TaskManager:
         self._set(total=total, done=done, ok=n_ok, fail=n_fail,
                   message=f"模序同步完成：成功 {n_ok}/{total}" + (f"，失败 {n_fail}" if n_fail else "")
                           + f"，共 {rows} 条")
-

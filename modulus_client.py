@@ -227,4 +227,3 @@ def auth_logout(token: str) -> None:
         urllib.request.urlopen(req, timeout=10).close()
     except Exception:  # noqa: BLE001
         pass
-
