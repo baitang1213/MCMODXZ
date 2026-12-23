@@ -73,7 +73,8 @@ class Handler(BaseHTTPRequestHandler):
             if not nolen:
                 self.send_header("Content-Length", str(size))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type",
+                         "text/html" if key.endswith((".html", ".htm")) else "application/octet-stream")
         self.end_headers()
         if body_only:
             return
@@ -271,6 +272,26 @@ def main() -> int:
             Handler.throttle = 0.06
 
         print("== 7. 无 Content-Length 的未知长度流式下载 ==")
+        # 605B 的小文件应允许；只拒绝 1B 之类的错误响应
+        small_f = src / "small.bin"
+        small_f.write_bytes(os.urandom(605))
+        Handler.files["small.bin"] = small_f
+        d7a = mgr.start(f"{base}/small.bin", "small.bin", size=0)[0]
+        e7a = wait_state(mgr, d7a, ("done", "failed", "cancelled"), timeout=30)
+        check("605B 小文件下载完成", e7a.get("state") == "done",
+              f"{e7a.get('state')} {e7a.get('error', '')[:80]}")
+        check("605B 小文件字节一致",
+              (dl / "small.bin").exists() and sha(dl / "small.bin") == sha(small_f), "")
+
+        err_html = src / "error.html"
+        err_html.write_bytes(b"<!doctype html><html><body>" + b"x" * 580 + b"</body></html>")
+        Handler.files["error.html"] = err_html
+        d7h = mgr.start(f"{base}/error.html", "error.html", size=0)[0]
+        e7h = wait_state(mgr, d7h, ("done", "failed", "cancelled"), timeout=30)
+        check("605B 网页错误页判失败", e7h.get("state") == "failed",
+              f"{e7h.get('state')} {e7h.get('error', '')[:80]}")
+        check("错误页未落成品", not (dl / "error.html").exists(), "")
+
         stream = src / "stream.bin"
         stream.write_bytes(os.urandom(2 * 1024 * 1024 + 123))
         Handler.files["stream.bin"] = stream
@@ -328,6 +349,32 @@ def main() -> int:
         check("不足无长度响应判失败", e11.get("state") == "failed",
               f"{e11.get('state')} {e11.get('error', '')[:80]}")
         check("不足响应未落成品", not (dl / "short.bin").exists(), "")
+
+        print("== 10. 段写满后立即退出，不再等下一次读 ==")
+        class _TailResp:
+            status = 206
+            headers = {}
+            def __init__(self): self.reads = 0
+            def read(self, n):
+                self.reads += 1
+                if self.reads == 1:
+                    return b"x" * 100
+                raise AssertionError("段已写满，不应再读取")
+            def close(self): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        class _TailOpener:
+            def __init__(self): self.resp = _TailResp()
+            def open(self, req, timeout=None): return self.resp
+        tail = work / "tail.bin"
+        tail.write_bytes(b"\0" * 100)
+        seg = _dl._Seg(0, 0, 99, str(tail))
+        e_tail = {"id": "tail", "done": 0}
+        op = _TailOpener()
+        mgr._seg_attempt(op, e_tail, "http://example.invalid/tail.bin", seg, tail, True, True, 32768)
+        check("段写满只读一次", op.resp.reads == 1, f"reads={op.resp.reads}")
+        check("段写满序号正确", seg.done == 100 and e_tail["done"] == 100,
+              f"seg={seg.done} done={e_tail['done']}")
     finally:
         srv.shutdown()
         try:

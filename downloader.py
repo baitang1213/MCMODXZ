@@ -40,6 +40,7 @@ class _StrictHostRedirect(urllib.request.HTTPRedirectHandler):
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0"
 MULTI_MIN = 3 * 1024 * 1024
+MIN_VALID_BYTES = 16           # 合法小文件下限（605B 的 Mod 文件应可用）；1B 错误响应仍拒绝
 SEG_MAX = 320                  # 兼容旧引用；实际按站点取值见下
 SEG_MAX_GB = 192               # GameBanana filecache：每连接 15~25KB/s，靠堆并发（192→3.8MB/s，231017 实测）
 SEG_MAX_NEXUS = 24             # Nexus CDN：不限单连接，少而稳更快，段太多反而被 429/RST
@@ -108,6 +109,14 @@ def _hide(path: Path) -> None:
             k32.SetFileAttributesW(str(path), attrs | 0x02)
     except Exception:  # noqa: BLE001  非 Windows / 无权限：忽略（目录名已带点前缀）
         pass
+
+
+def _looks_like_html(head: bytes) -> bool:
+    """识别错误页/网页内容；只对非 .html/.htm 文件用于最终校验。"""
+    h = (head or b"")[:512].lstrip().lower()
+    return (h.startswith(b"<!doctype html") or h.startswith(b"<html")
+            or h.startswith(b"<head") or h.startswith(b"<body")
+            or b"<html" in h[:256] or b"<!doctype" in h[:256])
 
 
 def safe_name(name: str) -> str:
@@ -995,7 +1004,7 @@ class DownloadManager:
                         e["name"] = new_name
                         # 注意：临时落点固定在任务临时目录（payload），改名不影响分片路径
                 ct = (r.headers.get("Content-Type") or "").lower()
-                if "text/html" in ct:
+                if "html" in ct:
                     raise ValueError("返回的是网页而非文件")
                 want = int(e.get("_want_size") or 0)
                 expected = int(e.get("size") or 0)
@@ -1004,7 +1013,7 @@ class DownloadManager:
                 size = cl_size or expected
                 if size:
                     e["size"] = size
-                if size and size < 1024:
+                if size and size < MIN_VALID_BYTES:
                     raise ValueError(f"返回内容过小（{size} 字节），可能是错误页")
                 if expected and size and abs(size - expected) > max(65536, expected * 0.02):
                     raise ValueError(f"文件大小不符：期望 {expected} 字节，实际 {size} 字节（可能被截断）")
@@ -1034,18 +1043,20 @@ class DownloadManager:
                                 f"（响应无 Content-Length）")
                         size = actual
                         e["done"] = actual
-                    if size < 1024:
+                    if size < MIN_VALID_BYTES:
                         raise ValueError(f"返回内容过小（{size} 字节），可能是错误页")
                     if want and abs(size - want) > max(65536, want * 0.02):
                         raise ValueError(f"文件大小不符：期望 {want} 字节，实际 {size} 字节（可能被截断）")
                 self._assemble(part, e)
-                head = part.open("rb").read(8)
+                head = part.open("rb").read(512)
                 fname = Path(e["path"]).name.lower()
                 valid = (head[:2] == b"PK" if fname.endswith(".zip") else
                          head[:4] == b"Rar!" if fname.endswith(".rar") else
                          head[:6] == b"7z\xbc\xaf\x27\x1c" if fname.endswith(".7z") else True)
                 if not valid:
                     raise ValueError("下载内容不是有效的压缩包")
+                if not fname.endswith((".html", ".htm")) and _looks_like_html(head):
+                    raise ValueError("下载内容看起来是网页而非文件")
                 os.replace(part, e["path"])
                 e["size"] = int(size)
                 e["done"] = int(size)
@@ -1178,8 +1189,9 @@ class DownloadManager:
                 e["eta_s"] = int((size - now_done) / rate) if rate > 1024 else None
                 e["phase"] = f"分段下载 · {len(alive)} 线程"
 
+            join_deadline = time.time() + 10
             for th in threads:               # 等分段线程退出（释放句柄）
-                th.join(timeout=10)
+                th.join(timeout=max(0.0, join_deadline - time.time()))
             ordered = sorted(segs, key=lambda s: s.start)
             total = sum(s.done for s in segs)
             if total != size:
@@ -1280,6 +1292,7 @@ class DownloadManager:
                             break
                         # 界内判定 + 写盘 + 计数必须在同一把锁里：否则切段瞬间
                         # （big.end 被改小）本线程可能多写一段，与新段重叠 → 文件被拼坏
+                        seg_finished = False
                         with self.lock:
                             if seg.end is None:
                                 room = len(buf)       # 未知总长：连续写入，不设上界
@@ -1295,10 +1308,16 @@ class DownloadManager:
                             n = len(buf)
                             seg.done += n
                             e["done"] += n
+                            seg_finished = (seg.end is not None and
+                                            seg.start + seg.done >= seg.end + 1)
                         if n:
                             self._throttle(n)   # 全局限速（未设置时为空操作）
                         seg.last_progress = time.time()
                         got_flag["n"] += n
+                        if seg_finished:
+                            # 本段已写满：不要再读一次等服务器发 EOF 后才退出，
+                            # 否则文件末尾会表现为“速度突然归零、线程卡很久”。
+                            break
                 finally:
                     self._unreg(e["id"], r)
                     seg.resp = None
