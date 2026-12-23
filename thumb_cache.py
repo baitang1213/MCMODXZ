@@ -307,3 +307,4 @@ class ThumbCache:
                 "pending": len(self._pending), "mb": round(total / 1048576, 1),
                 "cap_mb": round(self.cap_bytes / 1048576, 1) if self.cap_bytes else 0,
                 "evicted": self.evicted}
+
