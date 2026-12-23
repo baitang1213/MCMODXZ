@@ -235,7 +235,7 @@ def cleanup_temp_profiles() -> None:
     """
     try:
         tmp = Path(tempfile.gettempdir())
-        prefixes = ("edgecdp_", "edgeshot_", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
+        prefixes = ("edgecdp", "edgeshot", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
         markers = ("Local State", "Autofill", "Default")
         removed = 0
         for p in tmp.iterdir():
@@ -488,4 +488,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

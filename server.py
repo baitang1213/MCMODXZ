@@ -53,7 +53,7 @@ def _cleanup_temp_profiles() -> None:
         import tempfile, shutil
         from pathlib import Path
         tmp = Path(tempfile.gettempdir())
-        prefixes = ("edgecdp_", "edgeshot_", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
+        prefixes = ("edgecdp", "edgeshot", "tmp", "ab_", "bench_", "mcmx", "real_dl_", "au_")
         markers = ("Local State", "Autofill", "Default")
         removed = 0
         for p in tmp.iterdir():
@@ -81,7 +81,7 @@ def _shutdown_after_reply() -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.52.98"
+APP_VERSION = "1.52.99"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -1928,4 +1928,3 @@ def create_server(store: Store, client: GameBananaClient, tasks: TaskManager,
     ctx = AppContext(store, client, tasks, web_dir, exports_dir, nexus_factory,
                      downloads_dir, thumbs)
     return LocalServer((host, port), make_handler(ctx))
-
