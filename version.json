@@ -1,7 +1,7 @@
 {
- "version": "1.52.99",
- "notes": "v1.52.99：修复临时 profile 清理前缀匹配（覆盖 edgecdp2_ 等变体）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.99/MODXZ-Setup-1.52.99.exe",
- "sha256": "d3fe3ee66d4646bb7ab32cf0282e01ce4160d2bc529536eeb396f4e24a2aa7f9",
- "size": 40300772
+ "version": "1.53.5",
+ "notes": "v1.53.5：修复 605B 小文件被误判错误页；修复分段下载末尾等待；同步任务显示分页进度与失败页重试。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.5/MODXZ-Setup-1.53.5.exe",
+ "sha256": "252a0e1914f2e12cb30d6bd4e2df1383b7272be43b7796ad42b891d429620e67",
+ "size": 22118456
 }
