@@ -1264,7 +1264,7 @@ async function fillMissingCharCn(cats) {
           (CHAR_CN[S.game] = CHAR_CN[S.game] || {})[c.name] = r.name;
           rememberCharCn(c.name, r.name);
           const opt = [...document.querySelectorAll("#selChar option")].find(o => o.value === c.name);
-          if (opt) opt.textContent = `${c.name}（${r.name}）（${c.count}）`;
+          if (opt) opt.textContent = `${c.name}（${r.name}）`;
         }
       } catch (e) { break; }
       await new Promise(r => setTimeout(r, 200));
@@ -1321,10 +1321,10 @@ function buildCharOptions(cats) {
   for (const k of keys) {
     const arr = groups.get(k).sort((x, y) =>
       String(x.name).localeCompare(String(y.name), "en", { sensitivity: "base" }));
-    html += `<optgroup label="${k === "#" ? "其他" : k}（${arr.length}）">`;
+    html += `<optgroup label="${k === "#" ? "其他" : k}">`;
     for (const c of arr) {
       const cn = charCn(c.name);
-      html += `<option value="${esc(c.name)}">${esc(c.name)}${cn ? "（" + esc(cn) + "）" : ""}（${c.count}）</option>`;
+      html += `<option value="${esc(c.name)}">${esc(c.name)}${cn ? "（" + esc(cn) + "）" : ""}</option>`;
     }
     html += "</optgroup>";
   }
@@ -1538,7 +1538,7 @@ async function loadStats() {
   const sel = $("#selChar");
   // 用状态里的筛选值恢复，避免 UI 还停留在上一个游戏的角色列表时误判为不存在
   const cur = S.char || "all";
-  sel.innerHTML = `<option value="all">全部角色（${st.categories.length}）</option>` +
+  sel.innerHTML = `<option value="all">全部角色</option>` +
     buildCharOptions(st.categories);
   fillMissingCharCn(st.categories);
   sel.value = (cur && cur !== "all") ? cur : "all";
@@ -2245,7 +2245,7 @@ function nxFillCharOptions() {
   const st = (NX.settings && NX.settings.stats) || {};
   const arr = (st.char_counts || []).slice();
   const cur = NX.char || "all";
-  sel.innerHTML = `<option value="all">全部角色（${arr.length}）</option>` + buildCharOptions(arr);
+  sel.innerHTML = `<option value="all">全部角色</option>` + buildCharOptions(arr);
   const has = [...sel.options].some(o => o.value === cur);
   sel.value = has ? cur : "all";
   if (!has && NX.char !== "all") { NX.char = "all"; saveFilters(); }
@@ -2664,7 +2664,7 @@ async function mdLoadSettings() {
   const sel = $("#mdChar");
   if (sel) {
     const cur = MD.char;
-    sel.innerHTML = `<option value="all">全部角色（${(st.char_counts || []).length}）</option>` + buildCharOptions(st.char_counts || []);
+    sel.innerHTML = `<option value="all">全部角色</option>` + buildCharOptions(st.char_counts || []);
     if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
     else if (MD.char !== "all") { sel.value = "all"; MD.char = "all"; saveFilters(); }
     else sel.value = "all";
