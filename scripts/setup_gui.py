@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""MCMODXZ 安装程序 GUI（单文件版；纯标准库 + ctypes，无 tkinter 依赖）。
+"""MODXZ 安装程序 GUI（单文件版；纯标准库 + ctypes，无 tkinter 依赖）。
 
 载荷（由 PyInstaller --add-binary/--add-data 打入 _MEIPASS）：
-  MCMODXZ.exe    应用主程序（自带 Python 运行时）
+  MODXZ.exe    应用主程序（自带 Python 运行时）
   icon.ico       应用图标
   使用说明.txt
 """
@@ -18,13 +18,13 @@ import winreg
 from ctypes import wintypes
 from pathlib import Path
 
-APP_NAME = "MCMODXZ 鸣潮Mod下载器"
+APP_NAME = "MODXZ"
 RES = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-PAYLOAD_EXE = RES / "MCMODXZ.exe"
+PAYLOAD_EXE = RES / "MODXZ.exe"
 ICON = RES / "icon.ico"
 README = RES / "使用说明.txt"
-DEFAULT_CANDIDATES = ["E:\\MCXZQ", "D:\\MCXZQ", "C:\\MCXZQ"]
-UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MCMODXZ"
+DEFAULT_CANDIDATES = ["E:\\XZQ", "D:\\XZQ", "C:\\XZQ"]
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MODXZ"
 
 user32 = ctypes.windll.user32
 ole32 = ctypes.windll.ole32
@@ -71,7 +71,7 @@ def pick_folder(default: str) -> str | None:
     bi = BROWSEINFOW()
     bi.hwndOwner = None
     bi.pszDisplayName = ctypes.cast(display, wintypes.LPWSTR)
-    bi.lpszTitle = "请选择 MCMODXZ 的安装目录（可新建文件夹）："
+    bi.lpszTitle = "请选择 MODXZ 的安装目录（可新建文件夹）："
     bi.ulFlags = 0x1 | 0x40
     bi.lpfn = proc
     pidl = shell32.SHBrowseForFolderW(ctypes.byref(bi))
@@ -86,26 +86,26 @@ def pick_folder(default: str) -> str | None:
 
 
 def make_shortcuts(target: Path, icon: str) -> None:
-    exe = str(target / "MCMODXZ.exe")
+    exe = str(target / "MODXZ.exe")
     script = f'''Set ws = WScript.CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 desk = ws.SpecialFolders("Desktop")
-sm = ws.SpecialFolders("Programs") & "\\MCMODXZ"
+sm = ws.SpecialFolders("Programs") & "\\MODXZ"
 If Not fso.FolderExists(sm) Then fso.CreateFolder(sm)
-Set lnk = ws.CreateShortcut(desk & "\\鸣潮Mod下载器.lnk")
+Set lnk = ws.CreateShortcut(desk & "\\MODXZ.lnk")
 lnk.TargetPath = "{exe}"
 lnk.WorkingDirectory = "{target}"
 lnk.IconLocation = "{icon}"
 lnk.Description = "{APP_NAME}"
 lnk.Save
-Set lnk2 = ws.CreateShortcut(sm & "\\鸣潮Mod下载器.lnk")
+Set lnk2 = ws.CreateShortcut(sm & "\\MODXZ.lnk")
 lnk2.TargetPath = "{exe}"
 lnk2.WorkingDirectory = "{target}"
 lnk2.IconLocation = "{icon}"
 lnk2.Description = "{APP_NAME}"
 lnk2.Save
 '''
-    vbs = Path(os.environ.get("TEMP", ".")) / "_mcmodxz_links.vbs"
+    vbs = Path(os.environ.get("TEMP", ".")) / "_modxz_links.vbs"
     vbs.write_text(script, encoding="gbk")
     subprocess.run(["cscript", "//nologo", str(vbs)], check=True, capture_output=True)
     vbs.unlink(missing_ok=True)
@@ -116,10 +116,10 @@ def register_uninstall(target: Path, icon: str) -> None:
         vals = {
             "DisplayName": APP_NAME,
             "DisplayVersion": "1.0.0",
-            "Publisher": "MCMODXZ",
+            "Publisher": "MODXZ",
             "DisplayIcon": icon,
             "InstallLocation": str(target),
-            "UninstallString": f'"{target / "MCMODXZ.exe"}" --uninstall',
+            "UninstallString": f'"{target / "MODXZ.exe"}" --uninstall',
             "NoModify": 1,
             "NoRepair": 1,
         }
@@ -130,11 +130,11 @@ def register_uninstall(target: Path, icon: str) -> None:
 
 def install_to(target: Path, quiet: bool = False) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    exe_target = target / "MCMODXZ.exe"
+    exe_target = target / "MODXZ.exe"
     is_update = exe_target.exists()
     if is_update:                      # 更新场景：应用可能正在运行（exe 被锁定）
         if not quiet:
-            msg("检测到已安装旧版本，将自动关闭正在运行的 MCMODXZ…",
+            msg("检测到已安装旧版本，将自动关闭正在运行的 MODXZ…",
                 MB_OK | MB_ICONINFO)
         # 应用的 Edge 窗口（专用配置 app_window）随应用一起关闭
         try:
@@ -150,10 +150,10 @@ def install_to(target: Path, quiet: bool = False) -> None:
         except Exception:  # noqa: BLE001
             pass
         for _ in range(10):            # 反复强杀直到进程消失（最多约 10 秒）
-            subprocess.run(["taskkill", "/IM", "MCMODXZ.exe", "/F"], capture_output=True)
-            chk = subprocess.run(["tasklist", "/FI", "IMAGENAME eq MCMODXZ.exe"],
+            subprocess.run(["taskkill", "/IM", "MODXZ.exe", "/F"], capture_output=True)
+            chk = subprocess.run(["tasklist", "/FI", "IMAGENAME eq MODXZ.exe"],
                                  capture_output=True)          # 不解码：字节级匹配（免 GBK 干扰）
-            if b"MCMODXZ.exe" not in (chk.stdout or b""):
+            if b"MODXZ.exe" not in (chk.stdout or b""):
                 break
             time.sleep(1.0)
     for i in range(3):                 # 句柄释放可能延迟 → 复制重试
@@ -192,7 +192,7 @@ def install_to(target: Path, quiet: bool = False) -> None:
             subprocess.Popen([str(exe_target)], cwd=str(target))
         except Exception:  # noqa: BLE001
             pass
-    icon = str(target / "icon.ico") if (target / "icon.ico").exists() else str(target / "MCMODXZ.exe")
+    icon = str(target / "icon.ico") if (target / "icon.ico").exists() else str(target / "MODXZ.exe")
     if not quiet:
         make_shortcuts(target, icon)
         register_uninstall(target, icon)
@@ -214,11 +214,11 @@ def main() -> int:
 
     if prev:                                   # 检测到上次安装 → 无论怎么调起都静默沿用旧目录
         install_to(prev, quiet=True)
-        subprocess.Popen([str(prev / "MCMODXZ.exe")], cwd=str(prev))
+        subprocess.Popen([str(prev / "MODXZ.exe")], cwd=str(prev))
         # 自删：延迟删除下载目录里的安装包本体（不影响已装程序，仅清理下载副本）
         try:
             self_exe = Path(sys.executable).resolve()
-            if not self_exe.samefile(prev / "MCMODXZ.exe"):
+            if not self_exe.samefile(prev / "MODXZ.exe"):
                 subprocess.Popen(
                     ["cmd", "/c", "ping -n 5 127.0.0.1 > nul & del /f "
                      + f'"{self_exe}"'], creationflags=0x08000000)   # CREATE_NO_WINDOW
@@ -233,7 +233,7 @@ def main() -> int:
               "点击「确定」选择安装目录。"), MB_OKCANCEL | MB_ICONINFO) != 1:
         return 0
     default = str(prev) if prev else next((c for c in DEFAULT_CANDIDATES
-                                           if os.path.exists(Path(c).anchor)), "C:\\MCXZQ")
+                                           if os.path.exists(Path(c).anchor)), "C:\\XZQ")
     chosen = pick_folder(default)
     if not chosen:
         return 0
@@ -242,7 +242,7 @@ def main() -> int:
     if msg("安装完成！\n\n桌面与开始菜单已创建快捷方式（带应用图标）。\n"
            "已注册到 Windows「设置 → 应用」，可随时卸载。\n\n"
            "是否立即启动？", MB_YESNO | MB_ICONINFO) == IDYES:
-        subprocess.Popen([str(target / "MCMODXZ.exe")], cwd=str(target))
+        subprocess.Popen([str(target / "MODXZ.exe")], cwd=str(target))
     return 0
 
 
@@ -255,3 +255,4 @@ if __name__ == "__main__":
         print("quiet install ->", d)
         raise SystemExit(0)
     raise SystemExit(main())
+
