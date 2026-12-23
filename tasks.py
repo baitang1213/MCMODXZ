@@ -39,12 +39,31 @@ class TaskManager:
     def status(self) -> dict:
         with self._lock:
             t = dict(self._task)
-        if t.get("state") == "running" and t.get("done"):
-            elapsed = time.time() - t["started_at"]
-            rate = t["done"] / elapsed if elapsed > 0 else 0
-            remain = max(0, t.get("total", 0) - t["done"])
-            t["eta_seconds"] = int(remain / rate) if rate > 0 else None
-            t["rate"] = round(rate, 2)
+        if t.get("state") == "running":
+            elapsed = max(0.001, time.time() - t["started_at"])
+            done = int(t.get("done") or 0)
+            total = int(t.get("total") or 0)
+            pages_total = int(t.get("pages_total") or 0)
+            pages_done = int(t.get("pages_done") or 0)
+            if pages_total and pages_done < pages_total:
+                # 分页同步：按“页”估算更贴近真实进度；按条数会把最后几页重试显示成 0 秒。
+                # page_rate 由同步循环提供最近一个采样周期的页速率；为 0 表示正在重试/等网络。
+                page_rate = t.get("page_rate")
+                if page_rate is None:
+                    page_rate = pages_done / elapsed if elapsed > 0 else 0
+                page_rate = max(0.0, float(page_rate))
+                remain_pages = pages_total - pages_done
+                t["eta_seconds"] = int(remain_pages / page_rate + 0.999) if page_rate > 0 else None
+                t["rate"] = round(done / elapsed, 2) if elapsed > 0 else 0
+            else:
+                rate = done / elapsed if elapsed > 0 and done else 0
+                remain = max(0, total - done)
+                if pages_total and pages_done >= pages_total and remain > 0:
+                    # 分页已取完，剩余是失败页重试/线程收尾，不再显示“预计剩余 0 秒”
+                    t["eta_seconds"] = None
+                else:
+                    t["eta_seconds"] = int(remain / rate + 0.999) if rate > 0 else None
+                t["rate"] = round(rate, 2)
         return t
 
     def _set(self, **kw) -> None:
@@ -113,9 +132,21 @@ class TaskManager:
             states = {g: s.status() for g, s in subs.items()}
             total = sum(int(st.get("total") or 0) for st in states.values())
             done = sum(int(st.get("done") or 0) for st in states.values())
-            parts = [f"{GAME_LABELS.get(g, g)} {states[g].get('done', 0)}/{states[g].get('total', 0)}"
-                     for g in games]
-            self._set(total=total, done=done, message="所选游戏同步中：" + " · ".join(parts))
+            pages_total = sum(int(st.get("pages_total") or 0) for st in states.values())
+            pages_done = sum(int(st.get("pages_done") or 0) for st in states.values())
+            page_rate = sum(float(st.get("page_rate") or 0) for st in states.values()
+                            if st.get("state") == "running")
+            parts = []
+            for g in games:
+                st = states[g]
+                sdone, stotal = int(st.get("done") or 0), int(st.get("total") or 0)
+                item = f"{GAME_LABELS.get(g, g)} {sdone}/{stotal}"
+                if st.get("pages_total") and sdone < stotal:
+                    item += f"（页 {int(st.get('pages_done') or 0)}/{int(st.get('pages_total') or 0)}）"
+                parts.append(item)
+            self._set(total=total, done=done, pages_total=pages_total, pages_done=pages_done,
+                      page_rate=page_rate,
+                      message="所选游戏同步中：" + " · ".join(parts))
             if all(st.get("state") != "running" for st in states.values()):
                 break
             time.sleep(1)
@@ -198,6 +229,7 @@ class TaskManager:
         done = len(recs)
         self._set(total=total, done=done, message=f"共 {total} 条，开始同步…")
         pages_total = (total + PAGE_SIZE - 1) // PAGE_SIZE
+        self._set(pages_total=pages_total, pages_done=1, page_rate=0)
 
         # ---------- 增量判定：第 1 页是否全为旧数据 ----------
         try:
@@ -213,7 +245,7 @@ class TaskManager:
             if newest <= last_sync and local_count >= total:
                 self.store.set_meta("last_sync_ts" + _sfx, str(int(time.time())))
                 self.store.set_meta("total_count" + _sfx, str(total))
-                self._set(done=done, message=(
+                self._set(done=done, pages_done=pages_total, message=(
                     f"已是最新：站点 {total} 条、本地 {local_count} 条，没有新增或变更"
                     f"（上次同步 {time.strftime('%m-%d %H:%M', time.localtime(last_sync))}）"))
                 return
@@ -222,7 +254,7 @@ class TaskManager:
             if not self._stop.is_set():
                 self.store.set_meta("last_sync_ts" + _sfx, str(int(time.time())))
                 self.store.set_meta("total_count" + _sfx, str(total))
-            self._set(done=done, message=f"已同步 {done}/{total} 条")
+            self._set(done=done, pages_done=pages_total, message=f"已同步 {done}/{total} 条")
             return
         q: "_queue.Queue[int]" = _queue.Queue()
         for pg in range(2, pages_total + 1):
@@ -232,7 +264,9 @@ class TaskManager:
         threads: list[threading.Thread] = []
 
         def work() -> None:
-            client = GameBananaClient(min_interval=max(0.5, self.client.min_interval))
+            # 同步分页请求缩短超时/重试：站点偶发 5xx 时，最后几页不应把整个任务拖住几分钟。
+            client = GameBananaClient(min_interval=max(0.5, self.client.min_interval),
+                                      timeout=15.0, max_retries=1)
             while not self._stop.is_set():
                 try:
                     pg = q.get_nowait()
@@ -250,6 +284,7 @@ class TaskManager:
                 finally:
                     with lock:
                         counters["pages"] += 1
+                    q.task_done()
 
         def spawn() -> None:
             t = threading.Thread(target=work, daemon=True)
@@ -286,9 +321,19 @@ class TaskManager:
                         else:
                             growing = False
             last_t, last_pages = time.time(), pages
-            self._set(done=done, message=f"已同步 {done}/{total} 条（{alive} 线程{'·自动' if auto else ''}）")
+            pages_done = min(pages_total, 1 + pages)
+            self._set(done=done, pages_done=pages_done, page_rate=rate,
+                      message=(f"已同步 {done}/{total} 条（页 {pages_done}/{pages_total}，"
+                               f"{alive} 个分页线程{'·自动' if auto else ''}）"))
             if pages >= expected or done >= total:
                 break
+        if not self._stop.is_set():
+            with lock:
+                pages_done = min(pages_total, 1 + counters["pages"])
+            if pages_done >= pages_total and done < total:
+                self._set(pages_done=pages_total,
+                          message=(f"分页已取完（{pages_total}/{pages_total} 页），"
+                                   f"正在重试失败页：{done}/{total} 条"))
         for t in threads:
             t.join(timeout=5)
         with lock:
