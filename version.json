@@ -1,7 +1,7 @@
 {
- "version": "1.52.96",
- "notes": "v1.52.96：修复鸣潮角色中文名错字（Hsin→心、穗穗、清宵、锁暝、洛瑟菈、达妮娅）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.96/MODXZ-Setup-1.52.96.exe",
- "sha256": "9d634f7793da9d7b0775bbab99599d285eca4cc9033cd6d782763610c08a6210",
- "size": 40299572
+ "version": "1.52.97",
+ "notes": "v1.52.97：新增系统设置「更新角色中文名」；补上 Anna（安娜）、Lucielle（露希尔）等角色中文名。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.52.97/MODXZ-Setup-1.52.97.exe",
+ "sha256": "1779268114af8942a1681299a6bd734d4d3a83e4c365dd5d04b33bc57da1401d",
+ "size": 40300461
 }

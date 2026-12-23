@@ -853,6 +853,18 @@
       </section>
 
       <section class="settings-sec">
+        <div class="sec-title">角色中文名</div>
+        <div class="settings-row">
+          <span class="settings-label">角色名更新</span>
+          <div class="settings-ctl">
+            <button id="btnCharNameRefresh" class="btn accent">更新角色中文名</button>
+            <span class="settings-help">从 BWiki 搜索当前游戏的角色中文名，并刷新筛选下拉框</span>
+          </div>
+        </div>
+        <div class="settings-hint" id="charNameRefreshHint"></div>
+      </section>
+
+      <section class="settings-sec">
         <div class="sec-title">下载与线路</div>
         <div class="settings-row">
           <label class="settings-label" for="setDlDir">下载目录</label>
@@ -1226,8 +1238,17 @@ function charGroupKey(name) {
   return (c >= "A" && c <= "Z") ? c : "#";
 }
 
-const CHAR_CN = {"wuwa": {"Rover Female": "女漂泊者", "Rover Male": "男漂泊者", "Changli": "长离", "Shorekeeper": "守岸人", "Yinlin": "吟霖", "Camellya": "椿", "Carlotta": "珂莱塔", "Jinhsi": "今汐", "Cartethyia": "卡提希娅", "Phoebe": "菲比", "Cantarella": "坎特蕾拉", "Aemeath": "爱弥斯", "Chisa": "千咲", "Hiyuki": "绯雪", "Augusta": "奥古斯塔", "Iuno": "尤诺", "Lupa": "露帕", "Zani": "赞妮", "Sanhua": "散华", "Phrolova": "弗洛洛", "Lynae": "琳奈", "Hsin": "心", "Zhezhi": "折枝", "Yangyang: Xuanling": "秧秧·玄翎", "Galbrena": "嘉贝莉娜", "Qingxiao": "清宵", "Baizhi": "白芷", "Ciaccona": "夏空", "Suisui": "穗穗", "Jianxin": "鉴心", "Danjin": "丹瑾", "Yangyang": "秧秧", "Verina": "维里奈", "Mornye": "莫宁", "Taoqi": "桃祈", "Chixia": "炽霞", "Lucilla": "洛瑟菈", "Lily": "莉莉", "Encore": "安可", "Xiangli Yao": "相里要", "Qiuyuan": "仇远", "Jiyan": "忌炎", "Denia": "达妮娅", "Calcharo": "卡卡罗", "Sigrika": "西格莉卡", "Roccia": "洛可可", "Suoming": "锁暝", "Lumi": "灯灯", "Brant": "布兰特", "Lucy": "露西", "Buling": "卜灵", "Mortefi": "莫特斐", "Yuanwu": "渊武", "Luuk Herssen": "陆·赫斯", "Lingyang": "凌阳", "Rebecca": "丽贝卡", "Youhu": "釉瑚", "Aalto": "秋水", "Jingran": "景燃"}, "zzz": {"Nicole Demara": "妮可·德玛拉", "Von Lycaon": "冯·莱卡恩", "Anby Demara": "安比·德玛拉", "Wise": "哲", "Koleda Belobog": "珂蕾妲·贝洛伯格", "Soldier 11": "「11号」", "Ellen Joe": "艾莲·乔", "Grace Howard": "格莉丝·霍华德", "Piper Wheel": "派派·韦尔", "Belle": "铃", "Anton Ivanov": "安东·伊万诺夫", "Nekomiya Mana": "猫宫又奈", "Corin Wickes": "可琳·威克斯", "Billy Kid": "比利·奇德", "Soukaku": "苍角", "Ben Bigger": "本·比格", "Zhu Yuan": "朱鸢", "Jane Doe": "简·杜", "Qingyi": "青衣", "Seth Lowell": "赛斯·洛威尔", "Caesar King": "凯撒·金", "Burnice White": "柏妮思·怀特", "Lighter": "莱特", "Hoshimi Miyabi": "星见雅", "Asaba Harumasa": "浅羽悠真", "Astra Yao": "耀嘉音", "Evelyn Chevalier": "伊芙琳", "Pulchra Fellini": "波可娜·费雷尼", "Soldier 0 Anby": "零号·安比", "Trigger": "「扳机」", "Vivian Banshee": "薇薇安·班希", "Yixuan": "仪玄", "Pan Yinhu": "潘引壶", "Ju Fufu": "橘福福", "Komano Manato": "狛野真斗", "Alice Thymefield": "爱丽丝·泰姆菲尔德", "Seed": "「席德」", "Orphie Magnusson": "奥菲丝·马格努森", "Zhao": "照", "Lucia Elowen": "卢西娅·艾洛温", "Yidhari Murphy": "伊德海莉·墨菲", "Dialyn": "琉音", "Banyue": "般岳", "Ye Shunguang": "叶瞬光", "Sunna": "千夏", "Aria": "爱芮", "Nangong Yu": "南宫羽", "Cissia": "希希芙", "Promeia": "普罗米娅", "Starlight Billy": "星徽·比利·奇德", "Velina Airgid": "维琳娜·艾嘉德", "Pyrois": "佩洛伊斯", "Sigrid de L'Azur": "希格莉德·德拉叙尔", "Norma Hollowell": "诺姆·霍洛维尔", "Remielle Dan": "蕾米埃尔·丹", "Claret Flint": "克拉蕾·弗林特", "Roxy Ifrita Pryce": "洛克茜·伊芙莉塔·普莱斯", "Phoenix Reffaella": "菲欧妮·蕾法爱菈", "Severian Lowell": "赛维里安·洛威尔", "Robin": "知更鸟", "Kafka": "卡芙卡", "Alexandrina Sebastiane": "丽娜", "Yanagi Tsukishiro": "月城柳", "Yuzuha Ukinami": "浮波柚叶", "Hugo Vlad": "雨果", "Eous": "伊埃斯", "Sharkboo": "鲨鱼布", "Bagboo": "背包布", "Resonaboo": "共鸣布", "Avocaboo": "牛油果布", "Exploreboo": "探险布", "Rocketboo": "火箭布", "Penguinboo": "企鹅布", "Amillion": "百万", "Butler": "管家", "Safety": "安全", "Luciana de Montefio": "露西娅娜", "Eldreda Sunbringer": "艾尔德雷达", "Lindverne Sunbringer": "林德薇恩", "Dracaene Sunbringer": "德拉凯涅", "Sunbringer": "森布林格"}, "nte": {"Zero (F)": "异能者·零（女）", "Zero (M)": "异能者·零（男）", "Hotori": "月退浔", "Nanally": "娜娜莉", "Daffodill": "达芙蒂尔", "Sakiri": "早雾", "Edgar": "埃德嘉", "Adler": "阿德勒", "Haniel": "哈尼娅", "Hathor": "哈索尔", "Jiuyuan": "九原", "Mint": "薄荷", "Shinku": "真红", "Iroi": "伊洛伊", "Baicang": "白藏", "Skia": "翳", "Fadia": "法帝娅", "Lacrimosa": "安魂曲", "Chaos": "卡厄斯", "Linko": "灵可", "Elyms": "曳尔沐", "Exe": "Exe", "Chiz": "小吱", "Blackbird": "黑羽", "Akane": "明音凛", "Zankou": "残虹", "Nitsa": "妮夏", "Aurelia": "海月", "Xun": "浔"}, "silver": {"Munin": "雾宁", "Cinderella": "灰姑娘", "Gratia": "库拉蒂", "Feys": "菲斯", "Red Rose": "红蔷薇", "Cordelia": "考狄莱", "Bentham": "边沁", "Alf": "阿芙", "Tinsley": "汀思黎", "Hugin": "海基", "Firtho": "法索", "Morgane": "摩戈"}};
-function charCn(name) { return (CHAR_CN[S.game] || {})[name] || ''; }
+const CHAR_CN = {"wuwa": {"Rover Female": "女漂泊者", "Rover Male": "男漂泊者", "Changli": "长离", "Shorekeeper": "守岸人", "Yinlin": "吟霖", "Camellya": "椿", "Carlotta": "珂莱塔", "Jinhsi": "今汐", "Cartethyia": "卡提希娅", "Phoebe": "菲比", "Cantarella": "坎特蕾拉", "Aemeath": "爱弥斯", "Chisa": "千咲", "Hiyuki": "绯雪", "Augusta": "奥古斯塔", "Iuno": "尤诺", "Lupa": "露帕", "Zani": "赞妮", "Sanhua": "散华", "Phrolova": "弗洛洛", "Lynae": "琳奈", "Hsin": "心", "Zhezhi": "折枝", "Yangyang: Xuanling": "秧秧·玄翎", "Galbrena": "嘉贝莉娜", "Qingxiao": "清宵", "Baizhi": "白芷", "Ciaccona": "夏空", "Suisui": "穗穗", "Jianxin": "鉴心", "Danjin": "丹瑾", "Yangyang": "秧秧", "Verina": "维里奈", "Mornye": "莫宁", "Taoqi": "桃祈", "Chixia": "炽霞", "Lucilla": "洛瑟菈", "Lily": "莉莉", "Encore": "安可", "Xiangli Yao": "相里要", "Qiuyuan": "仇远", "Jiyan": "忌炎", "Denia": "达妮娅", "Calcharo": "卡卡罗", "Sigrika": "西格莉卡", "Roccia": "洛可可", "Suoming": "锁暝", "Lumi": "灯灯", "Brant": "布兰特", "Lucy": "露西", "Buling": "卜灵", "Mortefi": "莫特斐", "Yuanwu": "渊武", "Luuk Herssen": "陆·赫斯", "Lingyang": "凌阳", "Rebecca": "丽贝卡", "Youhu": "釉瑚", "Aalto": "秋水", "Jingran": "景燃", "Anna": "安娜", "Lucielle": "露希尔"}, "zzz": {"Nicole Demara": "妮可·德玛拉", "Von Lycaon": "冯·莱卡恩", "Anby Demara": "安比·德玛拉", "Wise": "哲", "Koleda Belobog": "珂蕾妲·贝洛伯格", "Soldier 11": "「11号」", "Ellen Joe": "艾莲·乔", "Grace Howard": "格莉丝·霍华德", "Piper Wheel": "派派·韦尔", "Belle": "铃", "Anton Ivanov": "安东·伊万诺夫", "Nekomiya Mana": "猫宫又奈", "Corin Wickes": "可琳·威克斯", "Billy Kid": "比利·奇德", "Soukaku": "苍角", "Ben Bigger": "本·比格", "Zhu Yuan": "朱鸢", "Jane Doe": "简·杜", "Qingyi": "青衣", "Seth Lowell": "赛斯·洛威尔", "Caesar King": "凯撒·金", "Burnice White": "柏妮思·怀特", "Lighter": "莱特", "Hoshimi Miyabi": "星见雅", "Asaba Harumasa": "浅羽悠真", "Astra Yao": "耀嘉音", "Evelyn Chevalier": "伊芙琳", "Pulchra Fellini": "波可娜·费雷尼", "Soldier 0 Anby": "零号·安比", "Trigger": "「扳机」", "Vivian Banshee": "薇薇安·班希", "Yixuan": "仪玄", "Pan Yinhu": "潘引壶", "Ju Fufu": "橘福福", "Komano Manato": "狛野真斗", "Alice Thymefield": "爱丽丝·泰姆菲尔德", "Seed": "「席德」", "Orphie Magnusson": "奥菲丝·马格努森", "Zhao": "照", "Lucia Elowen": "卢西娅·艾洛温", "Yidhari Murphy": "伊德海莉·墨菲", "Dialyn": "琉音", "Banyue": "般岳", "Ye Shunguang": "叶瞬光", "Sunna": "千夏", "Aria": "爱芮", "Nangong Yu": "南宫羽", "Cissia": "希希芙", "Promeia": "普罗米娅", "Starlight Billy": "星徽·比利·奇德", "Velina Airgid": "维琳娜·艾嘉德", "Pyrois": "佩洛伊斯", "Sigrid de L'Azur": "希格莉德·德拉叙尔", "Norma Hollowell": "诺姆·霍洛维尔", "Remielle Dan": "蕾米埃尔·丹", "Claret Flint": "克拉蕾·弗林特", "Roxy Ifrita Pryce": "洛克茜·伊芙莉塔·普莱斯", "Phoenix Reffaella": "菲欧妮·蕾法爱菈", "Severian Lowell": "赛维里安·洛威尔", "Robin": "知更鸟", "Kafka": "卡芙卡", "Alexandrina Sebastiane": "丽娜", "Yanagi Tsukishiro": "月城柳", "Yuzuha Ukinami": "浮波柚叶", "Hugo Vlad": "雨果", "Eous": "伊埃斯", "Sharkboo": "鲨鱼布", "Bagboo": "背包布", "Resonaboo": "共鸣布", "Avocaboo": "牛油果布", "Exploreboo": "探险布", "Rocketboo": "火箭布", "Penguinboo": "企鹅布", "Amillion": "百万", "Butler": "管家", "Safety": "安全", "Luciana de Montefio": "露西娅娜", "Eldreda Sunbringer": "艾尔德雷达", "Lindverne Sunbringer": "林德薇恩", "Dracaene Sunbringer": "德拉凯涅", "Sunbringer": "森布林格"}, "nte": {"Zero (F)": "异能者·零（女）", "Zero (M)": "异能者·零（男）", "Hotori": "月退浔", "Nanally": "娜娜莉", "Daffodill": "达芙蒂尔", "Sakiri": "早雾", "Edgar": "埃德嘉", "Adler": "阿德勒", "Haniel": "哈尼娅", "Hathor": "哈索尔", "Jiuyuan": "九原", "Mint": "薄荷", "Shinku": "真红", "Iroi": "伊洛伊", "Baicang": "白藏", "Skia": "翳", "Fadia": "法帝娅", "Lacrimosa": "安魂曲", "Chaos": "卡厄斯", "Linko": "灵可", "Elyms": "曳尔沐", "Exe": "Exe", "Chiz": "小吱", "Blackbird": "黑羽", "Akane": "明音凛", "Zankou": "残虹", "Nitsa": "妮夏", "Aurelia": "海月", "Xun": "浔"}, "silver": {"Munin": "雾宁", "Cinderella": "灰姑娘", "Gratia": "库拉蒂", "Feys": "菲斯", "Red Rose": "红蔷薇", "Cordelia": "考狄莱", "Bentham": "边沁", "Alf": "阿芙", "Tinsley": "汀思黎", "Hugin": "海基", "Firtho": "法索", "Morgane": "摩戈", "Susan": "苏珊"}};
+const CHAR_CN_EXT_KEY = "mcmx.charCn.v1";
+let CHAR_CN_EXTRA = {};
+try { CHAR_CN_EXTRA = JSON.parse(localStorage.getItem(CHAR_CN_EXT_KEY) || "{}") || {}; } catch (e) { CHAR_CN_EXTRA = {}; }
+function charCn(name) { return (CHAR_CN[S.game] || {})[name] || (CHAR_CN_EXTRA[S.game] || {})[name] || ''; }
+function rememberCharCn(name, cn) {
+  try {
+    (CHAR_CN_EXTRA[S.game] = CHAR_CN_EXTRA[S.game] || {})[name] = cn;
+    localStorage.setItem(CHAR_CN_EXT_KEY, JSON.stringify(CHAR_CN_EXTRA));
+  } catch (e) {}
+}
 
 let _charCnFilling = false;
 async function fillMissingCharCn(cats) {
@@ -1241,6 +1262,7 @@ async function fillMissingCharCn(cats) {
         const r = await api(`/api/char_cn?game=${S.game}&name=${encodeURIComponent(c.name)}`);
         if (r && r.name) {
           (CHAR_CN[S.game] = CHAR_CN[S.game] || {})[c.name] = r.name;
+          rememberCharCn(c.name, r.name);
           const opt = [...document.querySelectorAll("#selChar option")].find(o => o.value === c.name);
           if (opt) opt.textContent = `${c.name}（${r.name}）（${c.count}）`;
         }
@@ -1248,6 +1270,38 @@ async function fillMissingCharCn(cats) {
       await new Promise(r => setTimeout(r, 200));
     }
   } finally { _charCnFilling = false; }
+}
+
+async function refreshCharCnFromSettings() {
+  const btn = $("#btnCharNameRefresh");
+  if (!btn) return;
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "更新中…";
+  const hint = $("#charNameRefreshHint");
+  if (hint) hint.textContent = "正在从 BWiki 搜索当前游戏的角色中文名…";
+  let filled = 0;
+  try {
+    if (!S.stats) await loadStats();
+    const cats = (S.stats && S.stats.categories) || [];
+    for (const c of cats) {
+      if (!c.name || c.name === "未分类" || charCn(c.name) || !/[A-Za-z]/.test(c.name)) continue;
+      try {
+        const r = await api(`/api/char_cn?game=${encodeURIComponent(S.game)}&name=${encodeURIComponent(c.name)}&_=${Date.now()}`);
+        if (r && r.name) {
+          (CHAR_CN[S.game] = CHAR_CN[S.game] || {})[c.name] = r.name;
+          rememberCharCn(c.name, r.name);
+          filled++;
+        }
+      } catch (e) {}
+      await new Promise(r => setTimeout(r, 180));
+    }
+    await loadStats();
+    const msg = filled ? `已更新 ${filled} 个角色中文名` : "没有发现可更新的角色中文名";
+    if (hint) hint.textContent = msg;
+    toast(msg, filled ? "ok" : "");
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
 }
 
 function buildCharOptions(cats) {
@@ -2971,6 +3025,7 @@ $("#setDlRouteSave").onclick = async () => {
   } catch (e) { toast(e.message, "err"); }
 };
 
+$("#btnCharNameRefresh").onclick = refreshCharCnFromSettings;
 $("#setThreadsSave").onclick = async () => {
   try {
     const v = Math.max(0, Math.min(10, parseInt($("#setThreads").value || "0", 10) || 0));
