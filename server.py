@@ -1928,3 +1928,4 @@ def create_server(store: Store, client: GameBananaClient, tasks: TaskManager,
     ctx = AppContext(store, client, tasks, web_dir, exports_dir, nexus_factory,
                      downloads_dir, thumbs)
     return LocalServer((host, port), make_handler(ctx))
+
