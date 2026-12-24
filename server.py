@@ -15,6 +15,7 @@ import sys
 import sqlite3
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -65,7 +66,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.10"
+APP_VERSION = "1.53.29"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -171,6 +172,330 @@ def _modulus_force_retry_grant(want_force: bool, cache_key: str, cands: list[str
 def _modulus_detail_retry_candidates(orig: str) -> list[str]:
     """详情解析后只重试新原图，不重复请求已失败的预览。"""
     return [orig] if orig else []
+
+
+# ------------------------------------------------------------------ Mod 文件夹补预览图
+FIXPREV_LOCK = threading.Lock()
+FIXPREV_STATE = {
+    "running": False, "folder": "", "game": "", "total": 0, "done": 0,
+    "fixed": 0, "errors": 0, "skipped": 0, "unmatched": [], "message": "",
+    "started_at": 0, "finished_at": 0,
+}
+
+
+def _fixprev_set(**kw) -> None:
+    with FIXPREV_LOCK:
+        FIXPREV_STATE.update(kw)
+
+
+def _fixprev_snapshot() -> dict:
+    with FIXPREV_LOCK:
+        d = dict(FIXPREV_STATE)
+        d.setdefault("skipped", 0)
+        d["unmatched"] = list(FIXPREV_STATE.get("unmatched") or [])[-200:]
+        return d
+
+
+def _norm_name(s: str) -> str:
+    s = str(s or "").lower()
+    s = re.sub(r"^(disabled_|disbaled_)", "", s)
+    s = re.sub(r"^序列\d+[-_ ]*", "", s)
+    # 去掉常见版本/发布标签，但保留 [CHROMA] 这类有区分度的标签
+    s = re.sub(r"[\[\(【（]\s*v?\d+(?:\.\d+)*[^\]\)】）]*[\]\)】）]", "", s, flags=re.I)
+    s = re.sub(r"[\[\(【（]\s*(?:beta|alpha|free|paid|付费|免费|测试|正式|更新|version|ver)[^\]\)】）]*[\]\)】）]", "", s, flags=re.I)
+    s = re.sub(r"(?:^|[-_ ])v?\d+(?:\.\d+)+\s*$", "", s, flags=re.I)
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", s)
+
+
+def _name_match_score(a: str, b: str) -> int:
+    if not a or not b:
+        return 0
+    if a == b:
+        return 1000
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    if len(shorter) < 4:
+        return 0
+    if len(shorter) >= 10 and sorted(shorter) == sorted(longer):
+        # 词序不同的同一名称（如 phrolovabloodyrose / bloodyrosephrolova）
+        return 950
+    if shorter in longer:
+        # 包含但比例过低时继续走前缀规则，不能直接判 0
+        ratio = len(shorter) / max(1, len(longer))
+        if ratio >= 0.45:
+            return 800 + min(len(shorter), 60)
+    p = 0
+    for x, y in zip(shorter, longer):
+        if x != y:
+            break
+        p += 1
+    if p >= 6 and p / max(1, len(shorter)) >= 0.7:
+        # 满足前缀规则就应能过 700 门槛；否则规则实际会退化成“前缀 25 字符”
+        return 700 + min(p, 40) * 2
+    return 0
+
+
+def _pick_preview_match(scored: list, parent_scored: list):
+    """优先唯一高分目录名；目录名并列时再用父目录名消歧。"""
+    def _top(items):
+        items = sorted(items, key=lambda x: x[0], reverse=True)
+        if not items:
+            return None
+        if len(items) > 1 and items[1][0] >= items[0][0] - 80:
+            return None
+        return items[0]
+    return _top(scored) or _top(parent_scored)
+
+
+def _has_preview_file(folder: str) -> bool:
+    try:
+        for name in os.listdir(folder):
+            low = name.lower()
+            if not (low.startswith("preview.") and low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
+                continue
+            try:
+                fp = os.path.join(folder, name)
+                if os.path.getsize(fp) < 16:
+                    continue
+                with open(fp, "rb") as f:
+                    head = f.read(32)
+                if image_mime(head):
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+def _ancestor_has_preview(folder: str, root: str) -> bool:
+    cur = os.path.abspath(folder)
+    root = os.path.abspath(root)
+    while os.path.normcase(cur) != os.path.normcase(root):
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+        if _has_preview_file(cur):
+            return True
+    return False
+
+
+STRONG_MOD_EXTS = (".pak", ".ucas", ".utoc", ".bundle", ".assets", ".dll", ".asi", ".lua",
+                   ".zip", ".rar", ".7z")
+WEAK_MOD_EXTS = (".hlsl", ".buf", ".dds", ".ib")
+MOD_FILE_EXTS = STRONG_MOD_EXTS + WEAK_MOD_EXTS
+
+
+def _mod_root_for_candidate(dp: str, root: str | None = None) -> str:
+    """Content/Paks 之类深层 Mod 文件，向上找回 Mod 根目录（不得越出选择目录）。"""
+    p = Path(dp)
+    cand = dp
+    if p.name.lower() == "paks":
+        cand = str(p.parent.parent) if p.parent.name.lower() == "content" else str(p.parent)
+    elif p.name.lower() == "content":
+        cand = str(p.parent)
+    if root:
+        try:
+            r = os.path.abspath(root)
+            c = os.path.abspath(cand)
+            if os.path.commonpath([r, c]) != r:
+                return dp
+        except ValueError:
+            return dp
+    return cand
+
+
+def _iter_missing_preview_dirs(root: str):
+    """扫描 Mod 根目录。
+
+    JASM/XXMI 的 Mod 根目录通常有 `.JASM_ModConfig.json`，其下才是
+    Meshes/Textures/可选变体等内部目录；遇到根目录后不再向下把子目录
+    误当成独立 Mod。也识别常见 UE/Unity/插件/3Dmigoto 文件格式。
+    """
+    root = os.path.abspath(root)
+    seen: set[str] = set()
+    blocked_roots: list[str] = []
+    for dp, dns, fns in os.walk(root):
+        absdp = os.path.normcase(os.path.abspath(dp))
+        if any(absdp == b or absdp.startswith(b + os.sep) for b in blocked_roots):
+            dns[:] = []
+            continue
+        rel = os.path.relpath(dp, root)
+        depth = 0 if rel == "." else len(rel.split(os.sep))
+        if depth > 6:
+            dns[:] = []
+            continue
+        dns[:] = [d for d in dns if not d.startswith((".", "$"))]
+        low = [f.lower() for f in fns if f.lower() not in ("desktop.ini", "thumbs.db")]
+        is_jasm_root = ".jasm_modconfig.json" in low
+        has_strong = any(f.endswith(STRONG_MOD_EXTS) for f in low)
+        has_weak = any(f.endswith(WEAK_MOD_EXTS) for f in low)
+        weak_ok = has_weak and (
+            any(f.endswith(".ini") for f in low)
+            or (any(f.endswith(".hlsl") for f in low) and any(f.endswith(".buf") for f in low))
+            or sum(1 for f in low if f.endswith(".dds")) >= 2
+        )
+        has_mod = ("mod.ini" in low or "mod.json" in low or has_strong or weak_ok)
+        if is_jasm_root or has_mod:
+            cand = _mod_root_for_candidate(dp, root)
+            blocked_roots.append(os.path.normcase(os.path.abspath(cand)))
+            if cand not in seen and not _has_preview_file(cand) and not _ancestor_has_preview(cand, root):
+                seen.add(cand)
+                yield cand
+            dns[:] = []                     # Mod 内部目录不是独立 Mod
+            continue
+
+
+def _write_preview_file(d: str, data: bytes, mime: str) -> str:
+    """原子写入 preview.*；目标已存在则跳过，绝不覆盖。
+
+    临时文件用 mkstemp 排他创建；硬链接失败时在 Windows 用同目录 os.rename
+    原子发布，目标已存在则跳过，绝不留半成品到最终路径。
+    """
+    if _has_preview_file(d):
+        return "skip"
+    # 0 字节/HTML 的“preview.*”不是有效图片：改名留档，避免阻塞补图
+    try:
+        for name in os.listdir(d):
+            low = name.lower()
+            if low.startswith("preview.") and low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+                src = os.path.join(d, name)
+                try:
+                    os.replace(src, src + ".invalid")
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    ext = {"image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}.get(mime, ".jpg")
+    target = Path(d, "preview" + ext)
+    fd, tmp_name = tempfile.mkstemp(dir=str(d), prefix=".preview-", suffix=".part")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        try:
+            os.link(tmp, target)             # 已存在则失败，绝不覆盖用户刚补的预览图
+        except FileExistsError:
+            return "skip"
+        except OSError:
+            # 硬链接不可用时，Windows 的 os.rename 是原子移动且目标存在时失败；
+            # 不要先创建最终 preview 再写，否则断电会留下被扫描误认的半成品。
+            if os.name != "nt":
+                raise OSError("hardlink unavailable and atomic rename is unsupported")
+            try:
+                os.rename(tmp, target)
+            except FileExistsError:
+                return "skip"
+            except OSError:
+                if target.exists():
+                    return "skip"
+                raise
+            return "ok"
+        return "ok"
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
+    game = game if game in GAME_IDS else "auto"
+    with FIXPREV_LOCK:
+        if FIXPREV_STATE.get("running"):
+            return False
+        FIXPREV_STATE.update({
+            "running": True, "folder": folder, "game": game, "total": 0, "done": 0,
+            "fixed": 0, "errors": 0, "skipped": 0, "unmatched": [], "message": "准备中…",
+            "started_at": int(time.time()), "finished_at": 0,
+        })
+
+    def work() -> None:
+        try:
+            if game in GAME_IDS:
+                rows = ctx.store._conn().execute(
+                    "SELECT id,name,thumb FROM mods WHERE game=? AND thumb IS NOT NULL AND thumb!='' ",
+                    (game,)).fetchall()
+            else:
+                rows = ctx.store._conn().execute(
+                    "SELECT id,name,thumb FROM mods WHERE thumb IS NOT NULL AND thumb!='' ").fetchall()
+            mods = []
+            for row in rows:
+                mid, name, thumb = int(row[0]), str(row[1] or ""), str(row[2] or "")
+                if thumb:
+                    mods.append((mid, name, thumb, _norm_name(name)))
+            dirs = list(_iter_missing_preview_dirs(folder))
+            _fixprev_set(total=len(dirs), message=f"找到 {len(dirs)} 个待补目录")
+            fixed = errors = skipped = done = 0
+            unmatched = []
+            min_score = 700
+            for idx, d in enumerate(dirs, 1):
+                if not FIXPREV_STATE.get("running"):
+                    break
+                if _has_preview_file(d) or _ancestor_has_preview(d, folder):
+                    skipped += 1
+                    done = idx
+                    _fixprev_set(done=done, skipped=skipped, message=f"处理中 {idx}/{len(dirs)}…")
+                    continue
+                base = _norm_name(os.path.basename(d))
+                parent = _norm_name(os.path.basename(os.path.dirname(d)))
+                scored = []
+                parent_scored = []
+                for mid, name, thumb, nname in mods:
+                    base_score = _name_match_score(base, nname)
+                    parent_score = _name_match_score(parent, nname)
+                    if base_score >= min_score:
+                        scored.append((base_score, mid, name, thumb))
+                    if parent_score >= min_score:
+                        parent_scored.append((parent_score, mid, name, thumb))
+
+                best = _pick_preview_match(scored, parent_scored)
+                # 必须唯一高置信：并列或与第二名太接近时列为未匹配，绝不静默写错图
+                if not best:
+                    unmatched.append(d)
+                    done = idx
+                    _fixprev_set(done=done, unmatched=unmatched, message=f"处理中 {idx}/{len(dirs)}…")
+                    continue
+                _, mid, name, thumb = best
+                # 预览优先用 530 档（通常几十 KB，几秒可下）；失败再回退原图。
+                urls = []
+                for u in (size_url(thumb, 530), size_url(thumb, "orig")):
+                    if u and u not in urls:
+                        urls.append(u)
+                data = None
+                if ctx.thumbs and urls:
+                    try:
+                        data = ctx.thumbs.fetch_bytes(urls, timeout=30.0, attempts=2)
+                    except Exception:  # noqa: BLE001
+                        data = None
+                if not data:
+                    errors += 1
+                    done = idx
+                    _fixprev_set(done=done, errors=errors,
+                                 message=f"处理中 {idx}/{len(dirs)}（失败 {errors}）…")
+                    continue
+                mime = image_mime(data) or "image/jpeg"
+                try:
+                    result = _write_preview_file(d, data, mime)
+                    if result == "ok":
+                        fixed += 1
+                    else:
+                        skipped += 1
+                except OSError:
+                    errors += 1
+                done = idx
+                _fixprev_set(done=done, fixed=fixed, errors=errors, skipped=skipped,
+                             message=f"处理中 {idx}/{len(dirs)}…")
+            _fixprev_set(running=False, done=done, fixed=fixed, errors=errors, skipped=skipped,
+                         unmatched=unmatched, finished_at=int(time.time()),
+                         message=(f"完成：补齐 {fixed} 个，跳过 {skipped} 个，"
+                                  f"失败 {errors} 个，未匹配 {len(unmatched)} 个"))
+        except Exception as e:  # noqa: BLE001
+            _fixprev_set(running=False, finished_at=int(time.time()),
+                         message=f"失败：{e}")
+
+    threading.Thread(target=work, daemon=True).start()
+    return True
 
 
 def _resolve_modulus_image_orig(ctx, mid: int, game: str) -> str:
@@ -1049,7 +1374,11 @@ def make_handler(ctx: AppContext):
                     # 用户不再需要手找 Gitee 地址
                     s["update_url"] = (ctx.store.get_meta("update_url")
                                        or UPDATE_MANIFEST_DEFAULT).strip()
+                    s["prev_folder"] = ctx.store.get_meta("prev_folder") or ""
+                    s["prev_game"] = ctx.store.get_meta("prev_game") or ""
                     return self._json(s)
+                if path == "/api/fix_previews":
+                    return self._json(_fixprev_snapshot())
                 if path == "/api/downloads":
                     return self._json({"downloads": ctx.downloads.list(),
                                        "dir": str(ctx.downloads.download_dir()),
@@ -1402,6 +1731,12 @@ def make_handler(ctx: AppContext):
                         if v and not Path(v).is_absolute():
                             return self._json({"error": "下载目录必须是绝对路径"}, 400)
                         ctx.store.set_meta("download_dir", v)
+                    pf = body.get("prev_folder")
+                    if pf is not None:
+                        ctx.store.set_meta("prev_folder", str(pf).strip()[:300])
+                    pg = body.get("prev_game")
+                    if pg is not None and str(pg) in GAME_IDS:
+                        ctx.store.set_meta("prev_game", str(pg))
                     mc = body.get("dl_max_concurrent")
                     if mc is not None:
                         try: mc = int(mc)
@@ -1426,6 +1761,15 @@ def make_handler(ctx: AppContext):
                         "download_dir": str(ctx.downloads.download_dir()),
                         "dl_rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024,
                     })
+                if path == "/api/fix_previews":
+                    folder = str((body or {}).get("folder") or "").strip()
+                    if not folder or not os.path.isdir(folder):
+                        return self._json({"error": "请选择有效的 Mod 文件夹"}, 400)
+                    ctx.store.set_meta("prev_folder", folder[:300])
+                    ctx.store.set_meta("prev_game", "auto")
+                    if not _start_fix_previews(ctx, folder, "auto"):
+                        return self._json({"error": "补预览图任务正在运行", **_fixprev_snapshot()}, 409)
+                    return self._json({"started": True, **_fixprev_snapshot()}, 202)
                 if path.startswith("/api/nexus/"):
                     return self._nexus_post(path, body)
                 if path.startswith("/api/modulus/"):

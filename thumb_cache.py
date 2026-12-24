@@ -288,19 +288,27 @@ class ThumbCache:
 
     def _fetch_candidates(self, candidates, conns: dict, timeout: float,
                           deadline: float | None = None, attempts: int = 3,
-                          force: bool = False) -> bytes | None:
+                          force: bool = False, use_bad_cache: bool = True) -> bytes | None:
         for url in candidates or []:
             if not _valid_image_url(url):
                 continue
-            if not force and self._is_bad(url):
+            if use_bad_cache and not force and self._is_bad(url):
                 continue
             data = self._fetch(url, conns, timeout, deadline, attempts=attempts)
             if data:
-                with self._lock:
-                    self._bad_until.pop(url, None)
+                if use_bad_cache:
+                    with self._lock:
+                        self._bad_until.pop(url, None)
                 return data
-            self._mark_bad(url)
+            if use_bad_cache:
+                self._mark_bad(url)
         return None
+
+    def fetch_bytes(self, candidates, timeout: float = 15.0, attempts: int = 2) -> bytes | None:
+        """临时抓取图片字节，不写缩略图缓存，也不读写共享负缓存。"""
+        deadline = time.time() + max(1.0, float(timeout) * max(1, len(candidates or [])))
+        return self._fetch_candidates(candidates, {}, timeout, deadline,
+                                      attempts=attempts, use_bad_cache=False)
 
     def fetch_now(self, mod_id, cache_key: str, candidates, timeout: float = 5.0,
                   attempts: int = 1, force: bool = False) -> bytes | None:

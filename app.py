@@ -211,15 +211,20 @@ def deliver_nxm(nxm_url: str, base: Path) -> int:
         return 1
 
 
-def app_edge_window_exists(profile: Path | None = None) -> bool:
-    """检测本实例 profile（data/app_window）对应的 Edge 窗口是否已存在，防重复开窗。"""
+def app_edge_window_status(profile: Path | None = None) -> str:
+    """'found' | 'none' | 'error'；查询失败不要当成窗口不存在。"""
     if profile is None:
         profile = BASE / "data" / "app_window"
     try:
-        from edge_window import edge_window_exists
-        return edge_window_exists(profile)
+        from edge_window import edge_window_status
+        return edge_window_status(profile)
     except Exception:  # noqa: BLE001
-        return False
+        return "error"
+
+
+def app_edge_window_exists(profile: Path | None = None) -> bool:
+    """检测本实例 profile（data/app_window）对应的 Edge 窗口是否已存在，防重复开窗。"""
+    return app_edge_window_status(profile) == "found"
 
 
 def cleanup_temp_profiles() -> None:
@@ -240,9 +245,12 @@ def open_app_window(url: str, base: Path) -> bool:
     与用户的日常浏览器完全隔离。已有应用窗口时不再重复开窗。
     """
     profile = base / "data" / "app_window"
-    if app_edge_window_exists(profile):
+    st = app_edge_window_status(profile)
+    if st == "found":
         print("[i] 应用窗口已存在，跳过重复开窗")
         return False
+    if st == "error":
+        print("[i] 窗口状态查询失败，按未开窗处理")
     for exe in EDGE_PATHS:
         if os.path.exists(exe):
             try:
@@ -420,13 +428,16 @@ def main() -> int:
         time.sleep(3.0)
         profile = data_dir / "app_window"
         try:
-            if not app_edge_window_exists(profile):
+            st = app_edge_window_status(profile)
+            if st == "none":
                 return
             while True:
                 time.sleep(1.5)
-                if not app_edge_window_exists(profile):
+                st = app_edge_window_status(profile)
+                if st == "none":
                     print("[i] 窗口已关闭，后台进程自动退出并清理临时 profile")
                     break
+                # st == "error"：查询失败不等于窗口关闭，继续等待
         except Exception:  # noqa: BLE001
             return
         try:

@@ -1,7 +1,7 @@
 {
- "version": "1.53.10",
- "notes": "v1.53.10：优化下载尾段：剩余不足 2MB 的分段 10 秒无进展即重连，避免 100% 后长时间卡住再续传。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.10/MODXZ-Setup-1.53.10.exe",
- "sha256": "67ecc8dcd1161aba19aba3cd18c652e2f2ced3569f78e8cdc3e7e3bb621ac662",
- "size": 22131608
+ "version": "1.53.29",
+ "notes": "v1.53.29：补预览图支持自动匹配全部游戏与更多 Mod 格式，修复预览内容校验、重复候选、更新与清理边界。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.29/MODXZ-Setup-1.53.29.exe",
+ "sha256": "12c62f7611a23e390b8e85915f9f78b05df12a1cc486bdec77076176aec2d786",
+ "size": 22146065
 }

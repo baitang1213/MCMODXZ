@@ -145,7 +145,8 @@ def cleanup_temp_profiles(root=None) -> int:
             if any(_pid_alive(x) for x in procs):
                 continue
             shutil.rmtree(p, ignore_errors=True)
-            removed += 1
+            if not p.exists():
+                removed += 1
         except Exception:  # noqa: BLE001
             continue
     return removed

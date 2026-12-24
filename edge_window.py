@@ -35,52 +35,83 @@ def _profile_from_cmdline(cmdline: str) -> str | None:
         return None
 
 
-def _query_processes() -> list[dict]:
-    r = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _QUERY_PS],
-        capture_output=True, text=True, timeout=20,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+def _query_processes() -> list[dict] | None:
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", _QUERY_PS],
+            capture_output=True, text=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:  # noqa: BLE001
+        return None
     if r.returncode != 0:
-        return []
+        return None
     txt = (r.stdout or "").strip()
     if not txt:
         return []
-    data = json.loads(txt)
+    try:
+        data = json.loads(txt)
+    except Exception:  # noqa: BLE001
+        return None
     if isinstance(data, dict):
         data = [data]
-    return data if isinstance(data, list) else []
+    return data if isinstance(data, list) else None
+
+
+def _matched_pids(profile) -> list[int] | None:
+    try:
+        target = _norm_profile(profile)
+    except Exception:  # noqa: BLE001
+        return None
+    procs = _query_processes()
+    if procs is None:
+        return None
+    out = []
+    for proc in procs:
+        if not isinstance(proc, dict):
+            continue
+        pid = proc.get("ProcessId")
+        if isinstance(pid, int) and _profile_from_cmdline(proc.get("CommandLine") or "") == target:
+            out.append(pid)
+    return out
+
+
+def edge_window_status(profile) -> str:
+    """'found' | 'none' | 'error'；查询失败不要当成窗口不存在。"""
+    try:
+        pids = _matched_pids(profile)
+        if pids is None:
+            return "error"
+        return "found" if pids else "none"
+    except Exception:  # noqa: BLE001
+        return "error"
 
 
 def edge_window_pids(profile) -> list[int]:
     """返回使用指定 profile 目录的 Edge 进程 PID（精确匹配，不误伤其它 app_window）。"""
     try:
-        target = _norm_profile(profile)
-        out = []
-        for proc in _query_processes():
-            pid = proc.get("ProcessId")
-            if isinstance(pid, int) and _profile_from_cmdline(proc.get("CommandLine") or "") == target:
-                out.append(pid)
-        return out
+        return _matched_pids(profile) or []
     except Exception:  # noqa: BLE001
         return []
 
 
 def edge_window_exists(profile) -> bool:
-    return bool(edge_window_pids(profile))
+    return edge_window_status(profile) == "found"
 
 
 def close_edge_window(profile) -> int:
-    """只结束使用本实例 profile 的 Edge 进程；返回结束的数量。"""
+    """只结束使用本实例 profile 的 Edge 进程；返回实际发起并成功的数量。"""
     pids = edge_window_pids(profile)
     if not pids:
         return 0
     try:
-        subprocess.run(
+        r = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",
              "Stop-Process -Id " + ",".join(str(p) for p in pids)
              + " -Force -ErrorAction SilentlyContinue"],
             capture_output=True, timeout=20,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if getattr(r, "returncode", 1) != 0:
+            return 0
     except Exception:  # noqa: BLE001
-        pass
+        return 0
     return len(pids)

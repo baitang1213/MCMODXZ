@@ -866,6 +866,25 @@
       </section>
 
       <section class="settings-sec">
+        <div class="sec-title">预览图</div>
+        <div class="settings-row">
+          <label class="settings-label" for="setPrevFolder">Mod 文件夹</label>
+          <div class="settings-ctl">
+            <input id="setPrevFolder" type="text" placeholder="选择 Mod 根文件夹">
+            <button id="btnBrowsePrev" class="btn ghost">选择文件夹</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <span class="settings-label">补预览图</span>
+          <div class="settings-ctl">
+            <button id="btnFixPrev" class="btn accent">开始补预览图</button>
+            <span class="settings-help">扫描缺少 preview 图片的 Mod 文件夹，自动匹配游戏并下载预览图补齐</span>
+          </div>
+        </div>
+        <div class="settings-hint" id="fixPrevHint"></div>
+      </section>
+
+      <section class="settings-sec">
         <div class="sec-title">下载与线路</div>
         <div class="settings-row">
           <label class="settings-label" for="setDlDir">下载目录</label>
@@ -1525,6 +1544,8 @@ async function loadStats() {
   if (asw) asw.checked = st.auto_sync_daily !== false;
   const ftw = $("#setThreads");
   if (ftw) ftw.value = (st.fetch_threads === 0 || st.fetch_threads) ? st.fetch_threads : 0;
+  const pv = $("#setPrevFolder");
+  if (pv && st.prev_folder) pv.value = st.prev_folder;
   const uu = $("#setUpdateUrl");
   if (uu && !uu.value) uu.value = st.update_url || "";
   const fth = $("#setThreadsHint");
@@ -2979,6 +3000,7 @@ async function saveAllSettings() {
       auto_sync_daily: $("#chkAutoSync").checked,
       fetch_threads: Math.max(0, Math.min(10, parseInt($("#setThreads").value || "0", 10) || 0)),
       download_dir: dir,
+      prev_folder: $("#setPrevFolder").value.trim(),
       dl_rate_limit: Math.max(0, parseInt($("#setDlRate").value || "0", 10) || 0),
       dl_route: $("#setDlRoute").value,
       dl_proxy_url: $("#setDlProxy").value.trim(),
@@ -3136,6 +3158,9 @@ async function browseFolder(targetId) {
         window._dlDirTouchTs = Date.now();
         try { await post("/api/settings", { download_dir: r.path }); } catch (e) {}
       }
+      if (targetId === "#setPrevFolder") {
+        try { await post("/api/settings", { prev_folder: r.path }); } catch (e) {}
+      }
       toast(`已选择并保存：${r.path}`, "ok");
       return;
     }
@@ -3163,6 +3188,9 @@ $("#dirPicker").addEventListener("change", async () => {
         window._dlDirTouchTs = Date.now();
         try { await post("/api/settings", { download_dir: ms[0] }); } catch (e) {}
       }
+      if (_pickTarget === "#setPrevFolder") {
+        try { await post("/api/settings", { prev_folder: ms[0] }); } catch (e) {}
+      }
       toast(`已定位并保存：${ms[0]}`, "ok");
     } else if (ms.length > 1) {
       box.value = ms[0];
@@ -3173,6 +3201,36 @@ $("#dirPicker").addEventListener("change", async () => {
   } catch (e) { toast(e.message, "err"); }
 });
 $("#btnBrowseDlDir").onclick = () => { window._dlDirTouchTs = Date.now(); browseFolder("#setDlDir"); };
+$("#btnBrowsePrev").onclick = () => browseFolder("#setPrevFolder");
+let _fixPrevTimer = null;
+async function pollFixPreviews() {
+  try {
+    const s = await api("/api/fix_previews");
+    const hint = $("#fixPrevHint");
+    if (hint) hint.textContent = s.message || "";
+    if (!s.running && _fixPrevTimer) {
+      clearInterval(_fixPrevTimer); _fixPrevTimer = null;
+      const btn = $("#btnFixPrev"); if (btn) { btn.disabled = false; btn.textContent = "开始补预览图"; }
+    }
+  } catch (e) { /* 忽略轮询错误 */ }
+}
+$("#btnFixPrev").onclick = async () => {
+  const folder = $("#setPrevFolder").value.trim();
+  if (!folder) { toast("请先选择 Mod 文件夹", "warn"); return; }
+  if (_fixPrevTimer) return;
+  const btn = $("#btnFixPrev");
+  btn.disabled = true; btn.textContent = "扫描中…";
+  try {
+    const r = await post("/api/fix_previews", { folder });
+    if (r && r.error) throw new Error(r.error);
+    if ($("#fixPrevHint")) $("#fixPrevHint").textContent = r.message || "已开始…";
+    _fixPrevTimer = setInterval(pollFixPreviews, 1000);
+    pollFixPreviews();
+  } catch (e) {
+    btn.disabled = false; btn.textContent = "开始补预览图";
+    toast("补预览图失败：" + e.message, "err");
+  }
+};
 $("#btnQuit").onclick = () => {
   if (!confirm("确定退出 MODXZ 吗？\n\n后台服务会一并停止（快捷方式可随时重新打开）。")) return;
   const b = $("#btnQuit"); b.disabled = true; b.textContent = "⏻ 正在退出…";
