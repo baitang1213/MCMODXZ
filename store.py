@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS modulus_mods (
     cdn_file_size   INTEGER DEFAULT 0,
     cdn_sha256      TEXT DEFAULT '',
     quark_url       TEXT DEFAULT '',
+    pikpak_url      TEXT DEFAULT '',
     download_url    TEXT DEFAULT '',
     tags_json       TEXT DEFAULT '[]',
     PRIMARY KEY (game, id)
@@ -510,7 +511,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             # 断点续传需要知道分片落在哪个临时目录，重启后据此接着下
             conn.execute("ALTER TABLE downloads ADD COLUMN tmp_dir TEXT NOT NULL DEFAULT ''")
         md_cols = {r[1] for r in conn.execute("PRAGMA table_info(modulus_mods)")}
-        for col in ("image_orig_url", "image_preview_url", "image_version"):
+        for col in ("image_orig_url", "image_preview_url", "image_version", "pikpak_url"):
             if md_cols and col not in md_cols:
                 conn.execute(f"ALTER TABLE modulus_mods ADD COLUMN {col} TEXT DEFAULT ''")
         # 旧库回填：把历史 image_url 拆成原图/预览/版本，避免新链路丢掉外部原图
@@ -1130,22 +1131,22 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                  r.get("game_version") or "", r.get("mod_mode") or "", r.get("source_url") or "",
                  r.get("image_url") or "", r.get("web_url") or "", int(r.get("has_direct") or 0),
                  r.get("cdn_file_name") or "", int(r.get("cdn_file_size") or 0),
-                 r.get("cdn_sha256") or "", r.get("quark_url") or "", r.get("download_url") or "",
-                 r.get("tags_json") or "[]", r.get("image_orig_url") or "",
+                 r.get("cdn_sha256") or "", r.get("quark_url") or "", r.get("pikpak_url") or "",
+                 r.get("download_url") or "", r.get("tags_json") or "[]", r.get("image_orig_url") or "",
                  r.get("image_preview_url") or "", r.get("image_version") or "") for r in recs]
 
     _MODULUS_COLS = (
         "game,id,name,character_name,version,description,author,updated_at,created_at,"
         "updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,"
-        "web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,"
-        "tags_json,image_orig_url,image_preview_url,image_version")
+        "web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,pikpak_url,"
+        "download_url,tags_json,image_orig_url,image_preview_url,image_version")
 
     def _modulus_upsert_rows(self, conn, rows: list[tuple]) -> None:
         if not rows:
             return
         conn.executemany(
             "INSERT INTO modulus_mods (" + self._MODULUS_COLS + ") VALUES (" +
-            ",".join("?" * 28) + ") ON CONFLICT(game,id) DO UPDATE SET "
+            ",".join("?" * 29) + ") ON CONFLICT(game,id) DO UPDATE SET "
             "name=excluded.name,character_name=excluded.character_name,version=excluded.version,"
             "description=excluded.description,author=excluded.author,updated_at=excluded.updated_at,"
             "created_at=excluded.created_at,updated_ts=excluded.updated_ts,created_ts=excluded.created_ts,"
@@ -1154,7 +1155,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             "image_url=CASE WHEN excluded.image_url!='' THEN excluded.image_url ELSE modulus_mods.image_url END,"
             "web_url=excluded.web_url,has_direct=excluded.has_direct,cdn_file_name=excluded.cdn_file_name,"
             "cdn_file_size=excluded.cdn_file_size,cdn_sha256=excluded.cdn_sha256,"
-            "quark_url=excluded.quark_url,download_url=excluded.download_url,tags_json=excluded.tags_json,"
+            "quark_url=excluded.quark_url,pikpak_url=excluded.pikpak_url,download_url=excluded.download_url,tags_json=excluded.tags_json,"
             "image_orig_url=CASE WHEN excluded.image_orig_url!='' THEN excluded.image_orig_url ELSE modulus_mods.image_orig_url END,"
             "image_preview_url=CASE WHEN excluded.image_preview_url!='' THEN excluded.image_preview_url ELSE modulus_mods.image_preview_url END,"
             "image_version=CASE WHEN excluded.image_version!='' THEN excluded.image_version ELSE modulus_mods.image_version END",
@@ -1223,7 +1224,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             "SELECT id,game,name,character_name,version,author,updated_at,created_at,"
             "updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,"
             "image_version,"
-            "web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,"
+            "web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,pikpak_url,download_url,"
             "substr(description,1,300) AS description_short FROM modulus_mods" + where +
             " ORDER BY " + order + " LIMIT ? OFFSET ?", args + [perpage, (page - 1) * perpage]).fetchall()
         return total, [dict(x) for x in rows]

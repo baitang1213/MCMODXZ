@@ -1,7 +1,7 @@
 {
- "version": "1.53.32",
- "notes": "v1.53.32：模序卡片改为“下载”独占整行的大按钮，详情/网盘入口移到下一行；同时保留返回原浏览位置、直链跳过 HEAD 和夸克备用入口。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.32/MODXZ-Setup-1.53.32.exe",
- "sha256": "94d26169f69a054715c9ce91d4508269a20b3a73fff242e9055da2b68367d876",
- "size": 22145008
+ "version": "1.53.33",
+ "notes": "v1.53.33：修复按游戏与数据源保存浏览位置，设置/收藏/下载管理返回 MOD 都能回到原滚动位置；模序增加 PikPak 等其他网盘回退，按钮统一为“网盘”（夸克→百度→其他）。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.33/MODXZ-Setup-1.53.33.exe",
+ "sha256": "d877b07fe089d61a169e81e3f89a61d049191cb9167e1327ef0d0c94af7f1aa0",
+ "size": 22145223
 }

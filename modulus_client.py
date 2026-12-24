@@ -150,6 +150,7 @@ def normalize_mod(m: dict, game: str) -> dict:
         "cdn_file_size": int(m.get("cdnFileSize") or 0),
         "cdn_sha256": (m.get("cdnSha256") or "").strip(),
         "quark_url": (m.get("quarkDownloadUrl") or "").strip(),
+        "pikpak_url": (m.get("pikpakDownloadUrl") or "").strip(),
         "download_url": (m.get("downloadUrl") or "").strip(),
         "tags_json": json.dumps(tags, ensure_ascii=False),
     }

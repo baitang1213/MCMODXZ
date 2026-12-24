@@ -2769,8 +2769,7 @@ function mdRender() {
         <button class="mc-fav ${isMdFav(m.id) ? "faved" : ""}" data-mdfav="${m.id}" title="${isMdFav(m.id) ? "取消收藏" : "收藏"}">${isMdFav(m.id) ? "♥" : "♡"}</button>
         <button class="mc-btn main" data-mddl="${m.id}">下载</button>
         <button class="mc-btn alt" data-mddetail="${m.id}">详情</button>
-        ${m.quark_url ? `<a class="mc-btn alt" href="${esc(m.quark_url)}" data-openurl="${esc(m.quark_url)}" target="_blank" rel="noreferrer">夸克网盘</a>` : ''}
-        ${m.download_url ? `<a class="mc-btn alt" href="${esc(m.download_url)}" data-openurl="${esc(m.download_url)}" target="_blank" rel="noreferrer">百度网盘</a>` : ''}
+        ${mdNetdiskUrl(m) ? `<a class="mc-btn alt" href="${esc(mdNetdiskUrl(m))}" data-openurl="${esc(mdNetdiskUrl(m))}" target="_blank" rel="noreferrer">网盘</a>` : ''}
         <a class="mc-btn alt" href="${esc(m.web_url)}" data-openurl="${esc(m.web_url)}" target="_blank" rel="noreferrer">页面</a>
       </div>
     </div>
@@ -2801,8 +2800,11 @@ function mdOpenLogin() {
   document.querySelector('.snav[data-snav="settings"]').click();
   setTimeout(() => { const el = $("#mdLoginUser"); if (el) el.focus(); const st = $("#stMdAccount"); if (st) st.scrollIntoView({ block: "center" }); }, 300);
 }
+function mdNetdiskUrl(m) {
+  return String(m.quark_url || m.download_url || m.pikpak_url || "").trim();
+}
 async function mdDoDownload(m) {
-  // 下载优先级：模序账号直链 → 夸克网盘 → 百度网盘
+  // 下载优先级：模序账号直链 → 夸克网盘 → 百度网盘 → 其他网盘
   if (m.has_direct) {
     try {
       const r = await post("/api/modulus/install-url", { id: m.id, game: S.game, modMode: m.mod_mode || "" });
@@ -2816,6 +2818,7 @@ async function mdDoDownload(m) {
   }
   if (m.quark_url) { openExt(m.quark_url); toast("已打开夸克网盘下载链接", "ok"); return; }
   if (m.download_url) { openExt(m.download_url); toast("已打开百度网盘下载链接", "ok"); return; }
+  if (m.pikpak_url) { openExt(m.pikpak_url); toast("已打开其他网盘下载链接", "ok"); return; }
   if (m.has_direct) { toast("直链需登录模序账号，请到模序页面下载", "warn"); openExt(m.web_url); return; }
   toast("该 Mod 暂无可用的下载链接", "warn");
 }
@@ -2882,6 +2885,7 @@ function syncFilterUI() {
 }
 document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", async () => {
   const _vseq = ++VIEW_SEQ;
+  rememberMarketState();
   if (SRC !== tab.dataset.src) saveGameMemory();
   SRC = tab.dataset.src;
   saveGameMemory();
@@ -2892,32 +2896,51 @@ document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", a
   $("#wrapModulus").classList.toggle("hidden", SRC !== "modulus");
   renderChips();
   if (SRC === "nexus") {
-    applySourceMemory(SRC, S.game); syncFilterUI();
+    applySourceMemory(SRC, S.game); restoreMarketPage(); syncFilterUI();
     try { await nxLoadSettings(); if (_vseq !== VIEW_SEQ) return; await nxLoad(); }
     catch (e) { toast("Nexus 加载失败：" + e.message, "err"); }
   } else if (SRC === "modulus") {
-    applySourceMemory(SRC, S.game); syncFilterUI();
+    applySourceMemory(SRC, S.game); restoreMarketPage(); syncFilterUI();
     try { await mdLoadSettings(); if (_vseq !== VIEW_SEQ) return; await mdLoad(); }
     catch (e) { toast("模序加载失败：" + e.message, "err"); }
   } else {
     applySourceMemory(SRC, S.game);
+    restoreMarketPage();
     syncFilterUI();
     try { await loadMods(); } catch (e) { toast(e.message, "err"); }
   }
+  restoreMarketScroll();
 }));
 
 /* ---------------- 侧栏导航 / 页面切换 ---------------- */
 let PAGE_VIEW = "market", PAGE_BACK = "market";
-const PAGE_SCROLL = {};
-function rememberViewScroll() {
-  PAGE_SCROLL[PAGE_VIEW] = Math.round(window.scrollY || 0);
+// 按“游戏 + 数据源”保存滚动位置；只保存在内存里，重开应用从顶部开始
+const MARKET_STATE = new Map();
+function marketKey() { return S.game + "|" + SRC; }
+function rememberMarketState() {
+  if (PAGE_VIEW !== "market") return;
+  const page = SRC === "gb" ? S.page : (SRC === "nexus" ? NX.page : MD.page);
+  MARKET_STATE.set(marketKey(), { y: Math.round(window.scrollY || 0), page: Math.max(1, Number(page) || 1) });
 }
-function restoreViewScroll(k) {
-  const y = Number(PAGE_SCROLL[k] || 0);
-  requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)));
+function restoreMarketPage() {
+  const st = MARKET_STATE.get(marketKey());
+  if (!st) return;
+  if (SRC === "gb") S.page = st.page;
+  else if (SRC === "nexus") NX.page = st.page;
+  else MD.page = st.page;
+}
+function restoreMarketScroll() {
+  const st = MARKET_STATE.get(marketKey());
+  const y = Number(st && st.y || 0);
+  let tries = 0;
+  const go = () => {
+    window.scrollTo(0, y);
+    if (y > 0 && Math.abs(window.scrollY - y) > 2 && tries++ < 20) setTimeout(go, 80);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(go));
 }
 function enterSpecialPage(k) {
-  rememberViewScroll();
+  rememberMarketState();
   PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market");
   setPageView(k);
   window.scrollTo({ top: 0 });
@@ -2925,7 +2948,7 @@ function enterSpecialPage(k) {
 function leaveSpecialPage() {
   const back = PAGE_BACK || "market";
   setPageView(back);
-  restoreViewScroll(back);
+  if (back === "market") restoreMarketScroll();
 }
 function setPageView(k) {
   VIEW_SEQ++;
@@ -2946,12 +2969,32 @@ function setPageView(k) {
   $("#dlPage").classList.toggle("hidden", k !== "dl");
   $("#settingsModal").classList.toggle("hidden", k !== "settings");
 }
-document.querySelectorAll(".snav").forEach(a => a.addEventListener("click", () => {
+document.querySelectorAll(".snav").forEach(a => a.addEventListener("click", async () => {
   const k = a.dataset.snav;
   if (k === "dl") { enterSpecialPage("dl"); renderDownloads(); return; }
   if (k === "settings") { enterSpecialPage("settings"); openSettings(); return; }
-  setPageView(k === "favorites" ? "favorites" : "market");
-  S.page = 1; NX.page = 1;
+  if (k === "favorites") {
+    rememberMarketState();
+    setPageView("favorites");
+    S.page = 1; NX.page = 1; MD.page = 1;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (SRC === "nexus") nxLoad().catch(e => toast(e.message, "err"));
+    else if (SRC === "modulus") { mdLoadSettings(); mdLoad(); }
+    else loadMods().catch(e => toast(e.message, "err"));
+    return;
+  }
+  // 点击 MOD：从设置/收藏/下载管理返回时恢复原游戏、来源和滚动位置
+  if (PAGE_VIEW !== "market") {
+    setPageView("market");
+    restoreMarketPage();
+    window.scrollTo({ top: 0 });
+    if (SRC === "nexus") await nxLoad().catch(e => toast(e.message, "err"));
+    else if (SRC === "modulus") { await mdLoadSettings(); await mdLoad(); }
+    else await loadMods().catch(e => toast(e.message, "err"));
+    restoreMarketScroll();
+    return;
+  }
+  setPageView("market");
   window.scrollTo({ top: 0, behavior: "smooth" });
   if (SRC === "nexus") nxLoad().catch(e => toast(e.message, "err"));
   else if (SRC === "modulus") { mdLoadSettings(); mdLoad(); }
@@ -2963,11 +3006,13 @@ document.querySelectorAll(".gtab").forEach(btn => btn.addEventListener("click", 
   const g = btn.dataset.game;
   if (g === S.game) return;
   const _vseq = ++VIEW_SEQ;
+  rememberMarketState();
   saveGameMemory(S.game);
   const mem = GAME_MEMORY[g] || {};
   S.game = g; S.selected.clear();
   NX.cache.clear(); NX.selected.clear(); NX.expanded.clear();
   applyGameMemoryUI(g);
+  restoreMarketPage();
   applyFiltersToUI();
   if ($("#inpQ")) $("#inpQ").value = S.q || "";
   if ($("#selChar")) $("#selChar").value = S.char || "all";
@@ -3000,7 +3045,7 @@ document.querySelectorAll(".gtab").forEach(btn => btn.addEventListener("click", 
       await mdLoadSettings(); if (_vseq !== VIEW_SEQ) return; await mdLoad();
     } else { await loadMods(); }
     if (_vseq !== VIEW_SEQ) return;
-    requestAnimationFrame(() => window.scrollTo(0, Number(mem.scrollY) || 0));
+    restoreMarketScroll();
   } catch (e) { toast(e.message, "err"); }
 }));
 
@@ -3466,7 +3511,7 @@ setInterval(() => {
     document.querySelectorAll(".gtab").forEach(x => x.classList.toggle("active", x.dataset.game === S.game));
     syncNexusTabVisibility();
     await refreshAll();
-    setTimeout(() => window.scrollTo(0, Number(_startMem.scrollY) || 0), 100);
+    setTimeout(() => window.scrollTo(0, 0), 100);
     if (S.char && S.char !== "all" && $("#selChar")) $("#selChar").value = S.char;
     startPolling(true);   // 常驻监视：后台触发的任务也能实时更新界面
     checkUpdate(true);   // 启动静默检查新版本（结果只写内部状态，不显示界面）
