@@ -1,7 +1,7 @@
 {
- "version": "1.53.9",
- "notes": "v1.53.9：无效 Mod ID 不再扩张图片重试状态；状态表增加硬上限；详情回退只尝试新原图；保留梭闪角色名修正。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.9/MODXZ-Setup-1.53.9.exe",
- "sha256": "1695ea3d2a9e3d952dc5c6a5ceacc2af6736572843712eebf6871b4a3f82d7d2",
- "size": 22131202
+ "version": "1.53.10",
+ "notes": "v1.53.10：优化下载尾段：剩余不足 2MB 的分段 10 秒无进展即重连，避免 100% 后长时间卡住再续传。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.10/MODXZ-Setup-1.53.10.exe",
+ "sha256": "67ecc8dcd1161aba19aba3cd18c652e2f2ced3569f78e8cdc3e7e3bb621ac662",
+ "size": 22131608
 }

@@ -65,7 +65,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.9"
+APP_VERSION = "1.53.10"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -166,6 +166,11 @@ def _modulus_force_retry_grant(want_force: bool, cache_key: str, cands: list[str
     if not want_force or not cache_key or not cands:
         return False
     return _allow_modulus_force_retry(cache_key)
+
+
+def _modulus_detail_retry_candidates(orig: str) -> list[str]:
+    """详情解析后只重试新原图，不重复请求已失败的预览。"""
+    return [orig] if orig else []
 
 
 def _resolve_modulus_image_orig(ctx, mid: int, game: str) -> str:
@@ -1569,7 +1574,7 @@ def make_handler(ctx: AppContext):
                         info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                         cands = _cands(info)
                         # 只尝试刚解析出的原图；不要再用 force 重抓刚失败并已负缓存的预览。
-                        retry_cands = [orig]
+                        retry_cands = _modulus_detail_retry_candidates(orig)
                         if ctx.thumbs and retry_cands:
                             data = ctx.thumbs.fetch_now(mid_i, cache_key, retry_cands, timeout=5.0,
                                                         force=False)

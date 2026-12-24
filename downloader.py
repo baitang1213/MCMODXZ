@@ -1145,9 +1145,11 @@ class DownloadManager:
                 if not alive:
                     break
                 now = time.time()
-                # 段级看门狗：40 秒一个字节都没动 → 强关连接让它重连续传（别设太短，会误杀慢连接）
+                # 段级看门狗：普通段 40 秒无进展才重连；尾段（剩余 <2MB）10 秒即重连，
+                # 避免最后几十 KB 卡在死连接上，表现成“100% 等很久再突然续传完成”。
                 for s in alive:
-                    if now - s.last_progress > SEG_STALL_CLOSE and s.resp is not None:
+                    stall_limit = 10 if s.remaining < 2 * 1024 * 1024 else SEG_STALL_CLOSE
+                    if now - s.last_progress > stall_limit and s.resp is not None:
                         _safe_close(s.resp)
                         s.last_progress = now
                 with self.lock:
@@ -1229,7 +1231,10 @@ class DownloadManager:
                 return                      # 暂停/取消：线程安静退出
             before = seg.done
             try:
-                self._seg_attempt(opener, e, url, seg, sp, use_range, inplace, chunk)
+                tail = seg.remaining < 2 * 1024 * 1024
+                self._seg_attempt(opener, e, url, seg, sp, use_range, inplace, chunk,
+                                  req_timeout=8 if tail else 20,
+                                  firstbyte_timeout=8 if tail else FIRSTBYTE_TIMEOUT)
             except _Cancelled:
                 return                      # 暂停/取消：线程安静退出，进度已落盘
             except Exception:  # noqa: BLE001  断线/超时 → 从已下载字节续传重试
@@ -1261,7 +1266,9 @@ class DownloadManager:
             time.sleep(1.0)
 
     def _seg_attempt(self, opener, e: dict, url: str, seg: _Seg, sp: Path,
-                     use_range: bool, inplace: bool = False, chunk: int = CHUNK_SLOW) -> None:
+                     use_range: bool, inplace: bool = False, chunk: int = CHUNK_SLOW,
+                     req_timeout: float = 20, firstbyte_timeout: float = FIRSTBYTE_TIMEOUT,
+                     ) -> None:
         start = seg.start + seg.done
         if seg.end is not None and start > seg.end:
             return
@@ -1270,13 +1277,13 @@ class DownloadManager:
             headers["Range"] = f"bytes={start}-{seg.end}"
         got_flag = {"n": 0}
         r_holder = {"r": None}
-        watchdog = threading.Timer(FIRSTBYTE_TIMEOUT,
+        watchdog = threading.Timer(firstbyte_timeout,
                                    lambda: _stuck_check(got_flag, r_holder["r"]))
         watchdog.start()
         fobj = open(sp, "r+b" if inplace else ("ab" if seg.done else "wb"),
                     buffering=0 if inplace else -1)
         try:
-            with opener.open(urllib.request.Request(url, headers=headers), timeout=20) as r:
+            with opener.open(urllib.request.Request(url, headers=headers), timeout=req_timeout) as r:
                 r_holder["r"] = r
                 seg.resp = r
                 self._reg(e["id"], r)
