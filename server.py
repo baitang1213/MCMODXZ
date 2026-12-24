@@ -65,7 +65,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.7"
+APP_VERSION = "1.53.8"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -126,6 +126,35 @@ def _trusted_update_url(u: str) -> bool:
 _MOD_IMG_RESOLVE_LOCK = threading.Lock()
 _MOD_IMG_RESOLVE_FAIL: dict[tuple[str, int], float] = {}
 _MOD_IMG_RESOLVE_INFLIGHT: set[tuple[str, int]] = set()
+
+_MOD_IMG_RETRY_LOCK = threading.Lock()
+_MOD_IMG_RETRY_STATE: dict[str, tuple[int, float]] = {}
+_MOD_IMG_RETRY_MAX = 2
+_MOD_IMG_RETRY_WINDOW = 300.0
+
+
+def _allow_modulus_force_retry(cache_key: str) -> bool:
+    """服务端限制“强制重试”次数，不能只依赖前端最多两次。
+
+    同一个图片缓存键在 300 秒窗口内最多放行 2 次；重复 r=1 或 r=999
+    都不会无限绕过负缓存。窗口过期后自动恢复。
+    """
+    if not cache_key:
+        return False
+    now = time.time()
+    with _MOD_IMG_RETRY_LOCK:
+        count, last = _MOD_IMG_RETRY_STATE.get(cache_key, (0, 0.0))
+        if now - last > _MOD_IMG_RETRY_WINDOW:
+            count = 0
+        if count >= _MOD_IMG_RETRY_MAX:
+            return False
+        _MOD_IMG_RETRY_STATE[cache_key] = (count + 1, now)
+        if len(_MOD_IMG_RETRY_STATE) > 2000:
+            cutoff = now - _MOD_IMG_RETRY_WINDOW
+            for k, (_c, ts) in list(_MOD_IMG_RETRY_STATE.items()):
+                if ts < cutoff:
+                    _MOD_IMG_RETRY_STATE.pop(k, None)
+        return True
 
 
 def _resolve_modulus_image_orig(ctx, mid: int, game: str) -> str:
@@ -1501,7 +1530,7 @@ def make_handler(ctx: AppContext):
                 mid_i = int(mid)
                 rendition = "orig" if size == "orig" else "preview"
                 _retry = str((qs or {}).get("r", [""])[0] or "").strip()
-                force_retry = _retry.isdigit() and int(_retry) > 0
+                want_force = _retry.isdigit() and int(_retry) > 0
                 info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                 orig_first = (rendition == "orig")
 
@@ -1515,6 +1544,7 @@ def make_handler(ctx: AppContext):
                     return out
 
                 cache_key = info.get("cache_key") or f"modulus:{_mg}:{mid_i}:{rendition}"
+                force_retry = bool(want_force and _allow_modulus_force_retry(cache_key))
                 cands = _cands(info)
                 data = ctx.thumbs.get_by_key(mid_i, cache_key) if ctx.thumbs else None
                 if not data and ctx.thumbs and cands:
@@ -1525,9 +1555,11 @@ def make_handler(ctx: AppContext):
                     if orig:
                         info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                         cands = _cands(info)
-                        if ctx.thumbs and cands:
-                            data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0,
-                                                        force=force_retry)
+                        # 只尝试刚解析出的原图；不要再用 force 重抓刚失败并已负缓存的预览。
+                        retry_cands = [orig]
+                        if ctx.thumbs and retry_cands:
+                            data = ctx.thumbs.fetch_now(mid_i, cache_key, retry_cands, timeout=5.0,
+                                                        force=False)
                 if data:
                     mime = image_mime(data) or "image/webp"
                     self.send_response(200)

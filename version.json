@@ -1,7 +1,7 @@
 {
- "version": "1.53.7",
- "notes": "v1.53.7：修复图片失败后的前台重试被负缓存拦截，支持受限强制重试；修正白银之城角色 Susan 中文名为梭闪。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.7/MODXZ-Setup-1.53.7.exe",
- "sha256": "bb1c42f3a0a60ba866ec9e0c588293a49755b773413ebba717706086d08e79c3",
- "size": 22129882
+ "version": "1.53.8",
+ "notes": "v1.53.8：服务端限制图片强制重试次数；详情解析后只重试新原图，不再重复抓取已失败的预览；修正梭闪角色名。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.8/MODXZ-Setup-1.53.8.exe",
+ "sha256": "2d7b6a9979db78753f996d8a9886f02486dfd6cca06f28f8c9b0050aa390892f",
+ "size": 22130603
 }
