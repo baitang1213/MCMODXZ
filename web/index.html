@@ -2801,7 +2801,8 @@ async function mdDoDownload(m) {
     try {
       const r = await post("/api/modulus/install-url", { id: m.id, game: S.game, modMode: m.mod_mode || "" });
       if (r && r.ok && r.url) {
-        await post("/api/downloads/start", { url: r.url, name: r.file_name || (m.name + ".zip") });
+        // 已知大小直接传给下载器，跳过 R2/CDN 的 HEAD 探测（慢线路 HEAD 常超时 8~16 秒）
+        await post("/api/downloads/start", { url: r.url, name: r.file_name || (m.name + ".zip"), size: Number(m.cdn_file_size) || 0 });
         toast("已开始直链下载，可在「下载管理」查看进度", "ok"); return;
       }
       if (r && r.code === "LOGIN_REQUIRED") { _mdPendingDl = m.id; toast("请先登录模序账号，登录后自动继续直链下载", "warn"); mdOpenLogin(); return; }

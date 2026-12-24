@@ -1,7 +1,7 @@
 {
- "version": "1.53.29",
- "notes": "v1.53.29：补预览图支持自动匹配全部游戏与更多 Mod 格式，修复预览内容校验、重复候选、更新与清理边界。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.29/MODXZ-Setup-1.53.29.exe",
- "sha256": "12c62f7611a23e390b8e85915f9f78b05df12a1cc486bdec77076176aec2d786",
- "size": 22146065
+ "version": "1.53.30",
+ "notes": "v1.53.30：模序直链下载跳过 CDN HEAD 探测，直接使用已知文件大小并保留分段并发；同时包含 v1.53.29 的补预览图与边界修复。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.30/MODXZ-Setup-1.53.30.exe",
+ "sha256": "490cdf6ee503a21ab400af08d41e87639ed2bde3f420d0c331e3ccf83ba7f39c",
+ "size": 22145650
 }
