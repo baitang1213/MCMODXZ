@@ -1,7 +1,7 @@
 {
- "version": "1.53.5",
- "notes": "v1.53.5：修复 605B 小文件被误判错误页；修复分段下载末尾等待；同步任务显示分页进度与失败页重试。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.5/MODXZ-Setup-1.53.5.exe",
- "sha256": "252a0e1914f2e12cb30d6bd4e2df1383b7272be43b7796ad42b891d429620e67",
- "size": 22118456
+ "version": "1.53.6",
+ "notes": "v1.53.6：修复模序新 Mod 图片 502；缩略图/原图分离缓存，预览失败自动回退原图；图片格式与重定向安全校验；灯箱走本地代理。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.6/MODXZ-Setup-1.53.6.exe",
+ "sha256": "37233171c33dfe17fbe18d9731bb20080834fbbdae7af65491f5aed223daa567",
+ "size": 22129165
 }

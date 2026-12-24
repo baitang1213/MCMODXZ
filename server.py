@@ -29,10 +29,10 @@ from nexus_client import (NexusAuthError, NexusClient, NexusError,
                           NexusPremiumRequired, DEFAULT_DOMAIN, parse_nxm, GAME_DOMAINS)
 from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
                    files_sig, iso_utc, normalize_published, sort_files)
-from thumb_cache import size_url, small_url
+from thumb_cache import size_url, small_url, image_mime
 from tasks import TaskBusy, TaskManager
 from char_cn_lookup import lookup_char_cn_status
-from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout)
+from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout, fetch_mod_image_url as modulus_fetch_image_url)
 
 
 
@@ -65,7 +65,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.5"
+APP_VERSION = "1.53.6"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -121,6 +121,41 @@ def _trusted_update_url(u: str) -> bool:
                 and p.username is None and p.password is None and p.port in (None, 443))
     except Exception:  # noqa: BLE001
         return False
+
+
+_MOD_IMG_RESOLVE_LOCK = threading.Lock()
+_MOD_IMG_RESOLVE_FAIL: dict[tuple[str, int], float] = {}
+_MOD_IMG_RESOLVE_INFLIGHT: set[tuple[str, int]] = set()
+
+
+def _resolve_modulus_image_orig(ctx, mid: int, game: str) -> str:
+    """懒解析模序详情里的原始图地址；失败后短暂冷却，并合并并发解析。"""
+    info = ctx.store.modulus_image_info(int(mid), game)
+    if info.get("orig"):
+        return info["orig"]
+    key = (game, int(mid))
+    now = time.time()
+    with _MOD_IMG_RESOLVE_LOCK:
+        if _MOD_IMG_RESOLVE_FAIL.get(key, 0) > now or key in _MOD_IMG_RESOLVE_INFLIGHT:
+            return ""
+        _MOD_IMG_RESOLVE_INFLIGHT.add(key)
+    try:
+        try:
+            orig = modulus_fetch_image_url(int(mid))
+        except Exception:  # noqa: BLE001
+            orig = ""
+    finally:
+        with _MOD_IMG_RESOLVE_LOCK:
+            _MOD_IMG_RESOLVE_INFLIGHT.discard(key)
+    if orig:
+        try:
+            ctx.store.set_modulus_image_orig(int(mid), game, orig)
+        except Exception:  # noqa: BLE001
+            pass
+        return orig
+    with _MOD_IMG_RESOLVE_LOCK:
+        _MOD_IMG_RESOLVE_FAIL[key] = now + 300
+    return ""
 
 
 class _StrictUpdateRedirect(urllib.request.HTTPRedirectHandler):
@@ -1447,6 +1482,7 @@ def make_handler(ctx: AppContext):
 
             图床跨境单张 5~14 秒且无 Cache-Control，翻页体验取决于这一层。
             ?s=100/220/530 选档：列表 100、简介预览 530；530 档只按需缓存不进全量预热。
+            模序新记录常只有预览地址，预览 502 时同步回退原图并懒解析详情。
             """
             mid = (path.rsplit("/", 1)[-1] or "").split(".")[0]
             if not mid.isdigit():
@@ -1460,16 +1496,57 @@ def make_handler(ctx: AppContext):
             size = size if size in (100, 220, 530, "orig") else 100
             _src = (qs or {}).get("src", ["gb"])[0]
             if _src == "modulus":
+                from thumb_cache import _valid_image_url
                 _mg = (qs or {}).get("game", ["wuwa"])[0] or "wuwa"
-                url = ctx.store.modulus_image_url(int(mid), _mg)
-            else:
-                url = size_url(ctx.store.thumb_of(int(mid)), size)
+                mid_i = int(mid)
+                rendition = "orig" if size == "orig" else "preview"
+                info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
+                orig_first = (rendition == "orig")
+
+                def _cands(inf):
+                    order = ((inf.get("orig"), inf.get("preview")) if orig_first
+                             else (inf.get("preview"), inf.get("orig")))
+                    out = []
+                    for u in order:
+                        if u and _valid_image_url(u) and u not in out:
+                            out.append(u)
+                    return out
+
+                cache_key = info.get("cache_key") or f"modulus:{_mg}:{mid_i}:{rendition}"
+                cands = _cands(info)
+                data = ctx.thumbs.get_by_key(mid_i, cache_key) if ctx.thumbs else None
+                if not data and ctx.thumbs and cands:
+                    data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0)
+                if not data and not info.get("orig"):
+                    orig = _resolve_modulus_image_orig(ctx, mid_i, _mg)
+                    if orig:
+                        info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
+                        cands = _cands(info)
+                        if ctx.thumbs and cands:
+                            data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0)
+                if data:
+                    mime = image_mime(data) or "image/webp"
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "public, max-age=604800, immutable")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                if ctx.thumbs and cands:
+                    ctx.thumbs.enqueue_candidates([(mid_i, cache_key, cands)], urgent=True)
+                # 不再 302 到可能已失败的候选地址：浏览器若自行跟随重定向，
+                # 也不会经过服务端的主机白名单校验。返回无 Location 的短期错误。
+                if cands:
+                    return self._json({"error": "图片暂不可用"}, 503)
+                return self._json({"error": "该 mod 没有缩略图"}, 404)
+            url = size_url(ctx.store.thumb_of(int(mid)), size)
             if not url:
                 return self._json({"error": "该 mod 没有缩略图"}, 404)
             data = ctx.thumbs.get(int(mid), url) if ctx.thumbs else None
             if data:
                 self.send_response(200)
-                self.send_header("Content-Type", "image/webp" if (qs or {}).get("src", ["gb"])[0] == "modulus" else "image/jpeg")
+                self.send_header("Content-Type", image_mime(data) or "image/jpeg")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "public, max-age=604800, immutable")
                 self.end_headers()

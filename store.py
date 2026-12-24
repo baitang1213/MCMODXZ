@@ -13,6 +13,7 @@ import json
 import sqlite3
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from nexus_fmt_seed import NEXUS_FMT_SEED
@@ -216,6 +217,9 @@ CREATE TABLE IF NOT EXISTS modulus_mods (
     mod_mode        TEXT DEFAULT '',
     source_url      TEXT DEFAULT '',
     image_url       TEXT DEFAULT '',
+    image_orig_url  TEXT DEFAULT '',
+    image_preview_url TEXT DEFAULT '',
+    image_version   TEXT DEFAULT '',
     web_url         TEXT DEFAULT '',
     has_direct      INTEGER DEFAULT 0,
     cdn_file_name   TEXT DEFAULT '',
@@ -505,6 +509,27 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         if dl_cols and "tmp_dir" not in dl_cols:
             # 断点续传需要知道分片落在哪个临时目录，重启后据此接着下
             conn.execute("ALTER TABLE downloads ADD COLUMN tmp_dir TEXT NOT NULL DEFAULT ''")
+        md_cols = {r[1] for r in conn.execute("PRAGMA table_info(modulus_mods)")}
+        for col in ("image_orig_url", "image_preview_url", "image_version"):
+            if md_cols and col not in md_cols:
+                conn.execute(f"ALTER TABLE modulus_mods ADD COLUMN {col} TEXT DEFAULT ''")
+        # 旧库回填：把历史 image_url 拆成原图/预览/版本，避免新链路丢掉外部原图
+        try:
+            from modulus_client import split_modulus_image as _split_md_img
+        except Exception:  # noqa: BLE001
+            _split_md_img = None
+        if _split_md_img:
+            old_rows = conn.execute(
+                "SELECT game,id,image_url,updated_ts FROM modulus_mods "
+                "WHERE image_url IS NOT NULL AND image_url!='' "
+                "AND COALESCE(image_orig_url,'')='' AND COALESCE(image_preview_url,'')=''"
+            ).fetchall()
+            for g, mid, img, uts in old_rows:
+                parts = _split_md_img(img, int(mid), int(uts or 0))
+                conn.execute(
+                    "UPDATE modulus_mods SET image_orig_url=?, image_preview_url=?, image_version=? "
+                    "WHERE game=? AND id=?",
+                    (parts["orig"], parts["preview"], parts["version"], g, int(mid)))
         conn.executescript(MIGRATIONS)
         if "fmt_tag" in {r[1] for r in conn.execute("PRAGMA table_info(nexus_mods)")}:
             self._apply_nexus_fmt_seed(conn)
@@ -1106,17 +1131,39 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                  r.get("image_url") or "", r.get("web_url") or "", int(r.get("has_direct") or 0),
                  r.get("cdn_file_name") or "", int(r.get("cdn_file_size") or 0),
                  r.get("cdn_sha256") or "", r.get("quark_url") or "", r.get("download_url") or "",
-                 r.get("tags_json") or "[]") for r in recs]
+                 r.get("tags_json") or "[]", r.get("image_orig_url") or "",
+                 r.get("image_preview_url") or "", r.get("image_version") or "") for r in recs]
+
+    _MODULUS_COLS = (
+        "game,id,name,character_name,version,description,author,updated_at,created_at,"
+        "updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,"
+        "web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,"
+        "tags_json,image_orig_url,image_preview_url,image_version")
+
+    def _modulus_upsert_rows(self, conn, rows: list[tuple]) -> None:
+        if not rows:
+            return
+        conn.executemany(
+            "INSERT INTO modulus_mods (" + self._MODULUS_COLS + ") VALUES (" +
+            ",".join("?" * 28) + ") ON CONFLICT(game,id) DO UPDATE SET "
+            "name=excluded.name,character_name=excluded.character_name,version=excluded.version,"
+            "description=excluded.description,author=excluded.author,updated_at=excluded.updated_at,"
+            "created_at=excluded.created_at,updated_ts=excluded.updated_ts,created_ts=excluded.created_ts,"
+            "downloads=excluded.downloads,is_nsfw=excluded.is_nsfw,game_version=excluded.game_version,"
+            "mod_mode=excluded.mod_mode,source_url=excluded.source_url,"
+            "image_url=CASE WHEN excluded.image_url!='' THEN excluded.image_url ELSE modulus_mods.image_url END,"
+            "web_url=excluded.web_url,has_direct=excluded.has_direct,cdn_file_name=excluded.cdn_file_name,"
+            "cdn_file_size=excluded.cdn_file_size,cdn_sha256=excluded.cdn_sha256,"
+            "quark_url=excluded.quark_url,download_url=excluded.download_url,tags_json=excluded.tags_json,"
+            "image_orig_url=CASE WHEN excluded.image_orig_url!='' THEN excluded.image_orig_url ELSE modulus_mods.image_orig_url END,"
+            "image_preview_url=CASE WHEN excluded.image_preview_url!='' THEN excluded.image_preview_url ELSE modulus_mods.image_preview_url END,"
+            "image_version=CASE WHEN excluded.image_version!='' THEN excluded.image_version ELSE modulus_mods.image_version END",
+            rows)
 
     def modulus_apply_delta(self, game: str, recs: list[dict], deleted_ids: list[int]) -> None:
-        """增量应用模序数据：只更新传入记录，删除指定 ID。"""
+        """增量应用模序数据：只更新传入记录，删除指定 ID；保留已解析的原图地址。"""
         conn = self._conn()
-        rows = self._modulus_rows(game, recs)
-        conn.executemany("""INSERT OR REPLACE INTO modulus_mods
-            (game,id,name,character_name,version,description,author,updated_at,created_at,
-             updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,
-             web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,tags_json)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+        self._modulus_upsert_rows(conn, self._modulus_rows(game, recs))
         if deleted_ids:
             conn.executemany("DELETE FROM modulus_mods WHERE game=? AND id=?",
                              [(game, int(mid)) for mid in deleted_ids])
@@ -1124,22 +1171,14 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
 
     def modulus_replace(self, game: str, recs: list[dict]) -> None:
         conn = self._conn()
-        conn.execute("DELETE FROM modulus_mods WHERE game=?", (game,))
-        rows = [(r.get("game") or game, int(r["id"]), r.get("name") or "",
-                 r.get("character_name") or "", r.get("version") or "", r.get("description") or "",
-                 r.get("author") or "", r.get("updated_at") or "", r.get("created_at") or "",
-                 int(r.get("updated_ts") or 0), int(r.get("created_ts") or 0),
-                 int(r.get("downloads") or 0), int(r.get("is_nsfw") or 0),
-                 r.get("game_version") or "", r.get("mod_mode") or "", r.get("source_url") or "",
-                 r.get("image_url") or "", r.get("web_url") or "", int(r.get("has_direct") or 0),
-                 r.get("cdn_file_name") or "", int(r.get("cdn_file_size") or 0),
-                 r.get("cdn_sha256") or "", r.get("quark_url") or "", r.get("download_url") or "",
-                 r.get("tags_json") or "[]") for r in recs]
-        conn.executemany("""INSERT OR REPLACE INTO modulus_mods
-            (game,id,name,character_name,version,description,author,updated_at,created_at,
-             updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,
-             web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,tags_json)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+        self._modulus_upsert_rows(conn, self._modulus_rows(game, recs))
+        keep = {int(r["id"]) for r in recs}
+        old_ids = [int(x[0]) for x in conn.execute(
+            "SELECT id FROM modulus_mods WHERE game=?", (game,)).fetchall()]
+        missing = [mid for mid in old_ids if mid not in keep]
+        if missing:
+            conn.executemany("DELETE FROM modulus_mods WHERE game=? AND id=?",
+                             [(game, mid) for mid in missing])
         conn.commit()
 
     def modulus_query(self, f: dict, page: int = 1, perpage: int = 100):
@@ -1183,6 +1222,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         rows = conn.execute(
             "SELECT id,game,name,character_name,version,author,updated_at,created_at,"
             "updated_ts,created_ts,downloads,is_nsfw,game_version,mod_mode,source_url,image_url,"
+            "image_version,"
             "web_url,has_direct,cdn_file_name,cdn_file_size,cdn_sha256,quark_url,download_url,"
             "substr(description,1,300) AS description_short FROM modulus_mods" + where +
             " ORDER BY " + order + " LIMIT ? OFFSET ?", args + [perpage, (page - 1) * perpage]).fetchall()
@@ -1210,13 +1250,71 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                                    (int(mod_id), game)).fetchone()
         return dict(row) if row else None
 
+    def modulus_image_info(self, mod_id: int, game: str = "wuwa",
+                           rendition: str = "preview") -> dict:
+        """返回模序图片的原图/预览地址、版本和稳定缓存键。
+
+        原图与预览分字段保存：列表同步可能只带相对预览地址，详情解析出的原图
+        不能被下一次同步覆盖；版本进入缓存键，作者换图后旧缓存自然失效。
+        rendition 区分 preview / orig，避免卡片预览缓存挡住灯箱原图。
+        """
+        row = self._conn().execute(
+            "SELECT image_url,image_orig_url,image_preview_url,image_version,updated_ts "
+            "FROM modulus_mods WHERE id=? AND game=?", (int(mod_id), game)).fetchone()
+        rendition = "orig" if rendition == "orig" else "preview"
+        if not row:
+            return {"orig": "", "preview": "", "version": "",
+                    "cache_key": f"modulus:{game}:{int(mod_id)}::{rendition}"}
+        legacy = (row["image_url"] or "").strip()
+        orig = (row["image_orig_url"] or "").strip()
+        prev = (row["image_preview_url"] or "").strip()
+        ver = (row["image_version"] or "").strip()
+        if not orig and not prev and legacy:
+            try:
+                from modulus_client import split_modulus_image
+                parts = split_modulus_image(legacy, int(mod_id), int(row["updated_ts"] or 0))
+                orig, prev, ver = parts["orig"], parts["preview"], parts["version"]
+            except Exception:  # noqa: BLE001
+                pass
+        if not orig and legacy and "/image-preview/" not in legacy and not legacy.startswith("https://modulus.top/api/mods/"):
+            orig = legacy
+        if not prev and (legacy or orig):
+            prev = f"https://modulus.top/api/mods/{int(mod_id)}/image-preview/0"
+            if ver:
+                prev += "?v=" + urllib.parse.quote(ver, safe="")
+        if not ver:
+            ver = str(int(row["updated_ts"] or 0))
+        cache_key = f"modulus:{game}:{int(mod_id)}:{ver}:{rendition}"
+        return {"orig": orig, "preview": prev, "version": ver, "cache_key": cache_key}
+
+    def modulus_image_candidates(self, mod_id: int, game: str = "wuwa",
+                                 orig_first: bool = False,
+                                 rendition: str | None = None) -> tuple[str, list[str]]:
+        if rendition is None:
+            rendition = "orig" if orig_first else "preview"
+        if rendition == "orig":
+            orig_first = True
+        info = self.modulus_image_info(mod_id, game, rendition=rendition)
+        order = (info["orig"], info["preview"]) if orig_first else (info["preview"], info["orig"])
+        cands = []
+        for u in order:
+            if u and u not in cands:
+                cands.append(u)
+        return info["cache_key"], cands
+
+    def set_modulus_image_orig(self, mod_id: int, game: str, orig_url: str) -> None:
+        u = (orig_url or "").strip()
+        if not u:
+            return
+        conn = self._conn()
+        conn.execute("UPDATE modulus_mods SET image_orig_url=? WHERE game=? AND id=?",
+                     (u, game, int(mod_id)))
+        conn.commit()
+
     def modulus_image_url(self, mod_id: int, game: str = "wuwa") -> str:
-        """模序图片走 modulus.top 的 image-preview 接口（直链图床国内常被重置）。"""
-        row = self._conn().execute("SELECT image_url FROM modulus_mods WHERE id=? AND game=?",
-                                   (int(mod_id), game)).fetchone()
-        if not row or not (row[0] or "").strip():
-            return ""
-        return f"https://modulus.top/api/mods/{int(mod_id)}/image-preview/0"
+        """兼容旧调用：优先返回预览地址，缺失时回退原图。"""
+        info = self.modulus_image_info(mod_id, game)
+        return info.get("preview") or info.get("orig") or ""
 
     # ------------------------------------------------------------------ 链接发布时间
     def link_rows(self, source: str = "all", state: str = "all") -> list[dict]:

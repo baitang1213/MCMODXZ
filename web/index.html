@@ -286,6 +286,7 @@
   .mc-cover{position:relative;aspect-ratio:16/10;background:#0d0d20;overflow:hidden}
   .mc-cover img{width:100%;height:100%;object-fit:cover;display:block}
   .mc-cover .ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#5c6094;font-size:13px}
+  .mc-cover.img-broken::after{content:"图片加载失败";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#5c6094;font-size:13px;background:#0d0d20}
   .mc-cb{position:absolute;left:8px;top:8px;background:#0a0a1cdd;border-radius:6px;padding:2px 4px;line-height:1}
   .mc-r18{position:absolute;right:8px;top:8px;background:#ffb454;color:#221a05;font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px}
   .mc-ver{position:absolute;right:8px;bottom:8px;background:#0b0c1ce0;border:1px solid #4c4f8a;color:#c9cdfa;font-size:11px;border-radius:6px;padding:1px 7px}
@@ -2653,6 +2654,24 @@ document.querySelectorAll(".nx-fetch-game").forEach(r => r.addEventListener("cha
 /* ---------------- 模序 Modulus ---------------- */
 const MD = { q: "", char: "all", sort: "updated_desc", mode: "all", page: 1, perpage: 100, total: 0, items: [], stats: null };
 function mdModeLabel(v) { return v === "d3d" ? "3Dmigoto（3dm）" : (v === "pak" ? "pak" : (v || "未标注")); }
+function mdImgFail(img) {
+  img.onerror = null;
+  const n = Number(img.dataset.retry || "0");
+  if (n < 2) {
+    img.dataset.retry = String(n + 1);
+    const u = new URL(img.src, location.href);
+    u.searchParams.set("r", String(n + 1));
+    setTimeout(() => {
+      img.style.display = "";
+      img.parentElement.classList.remove("img-broken");
+      img.onerror = () => mdImgFail(img);
+      img.src = u.toString();
+    }, 2500 * (n + 1));
+  } else {
+    img.style.display = "none";
+    img.parentElement.classList.add("img-broken");
+  }
+}
 function mdParams(extra) {
   const p = new URLSearchParams({ game: S.game, q: MD.q, sort: MD.sort, char: MD.char, mode: MD.mode, page: MD.page, perpage: MD.perpage });
   if (extra) for (const k in extra) p.set(k, extra[k]);
@@ -2711,7 +2730,7 @@ function mdRender() {
   }
   if (empty) empty.classList.add("hidden");
   box.innerHTML = MD.items.map(m => `<article class="modcard" data-mdid="${m.id}">
-    <div class="mc-cover">${m.image_url ? `<img loading="lazy" decoding="async" src="/api/thumb/${m.id}?s=530&v=3&src=modulus&game=${encodeURIComponent(S.game)}" class="${m.is_nsfw && BLUR ? 'blurred' : ''}" data-big="https://modulus.top/api/mods/${m.id}/image-preview/0" data-cap="${esc(m.name)}" title="点击放大查看" alt="">` : `<div class="ph">${m.is_nsfw ? "18+" : "无图"}</div>`}
+    <div class="mc-cover">${m.image_url ? `<img loading="lazy" decoding="async" src="/api/thumb/${m.id}?s=530&v=${encodeURIComponent(m.image_version || '3')}&src=modulus&game=${encodeURIComponent(S.game)}" class="${m.is_nsfw && BLUR ? 'blurred' : ''}" data-big="/api/thumb/${m.id}?s=orig&v=${encodeURIComponent(m.image_version || '3')}&src=modulus&game=${encodeURIComponent(S.game)}" data-cap="${esc(m.name)}" title="点击放大查看" alt="" onerror="mdImgFail(this)">` : `<div class="ph">${m.is_nsfw ? "18+" : "无图"}</div>`}
       ${m.is_nsfw ? '<span class="mc-hot">18+</span>' : ''}
       ${m.version ? `<span class="mc-ver">v${esc(String(m.version).replace(/^v/i, ""))}</span>` : ''}
     </div>

@@ -281,15 +281,16 @@ def _warm_thumbs(thumbs, store, batch: int = 60) -> None:
                     time.sleep(3)
         if buf:
             thumbs.enqueue(buf)
-        # 模序图片：走 modulus.top image-preview（原始 i.ibb/pic.imgdd 常被重置），也入本地缓存
+        # 模序图片：候选地址共享稳定缓存键，预览失败时后台回退原图
         mrows = store._conn().execute(
             "SELECT game, id FROM modulus_mods WHERE image_url IS NOT NULL AND image_url!='' "
             "ORDER BY updated_ts DESC").fetchall()
         mbuf = []
         for g, mid in mrows:
-            u = store.modulus_image_url(int(mid), g)
-            if not u: continue
-            mbuf.append((mid, u))
+            key, cands = store.modulus_image_candidates(int(mid), g, rendition="preview")
+            if not cands:
+                continue
+            mbuf.append((int(mid), key, cands))
             if len(mbuf) >= batch:
                 thumbs.enqueue(mbuf); mbuf = []
                 while thumbs.backlog() > 300: time.sleep(3)

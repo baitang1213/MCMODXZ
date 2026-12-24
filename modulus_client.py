@@ -48,6 +48,67 @@ def _to_ts(s: str) -> int:
         return 0
 
 
+def split_modulus_image(image_url: str, mod_id: int, updated_ts: int = 0) -> dict:
+    """拆分模序图片信息：原始图 URL、预览 URL、版本。
+
+    列表 API 对部分新 Mod 返回 `/api/mods/{id}/image-preview/0?v=...`，
+    这类地址只是预览代理，不能当成原图；详情 API 才会给出外部原始图 URL。
+    """
+    raw = (image_url or "").strip()
+    if not raw:
+        return {"orig": "", "preview": "", "version": ""}
+    if raw.startswith("/"):
+        raw = BASE + raw
+    sp = urllib.parse.urlsplit(raw)
+    qs = urllib.parse.parse_qs(sp.query)
+    version = str((qs.get("v") or [""])[0] or "").strip()
+    if not version and updated_ts:
+        version = str(int(updated_ts))
+    host = (sp.hostname or "").lower()
+    is_preview = (host == "modulus.top" and "/image-preview/" in sp.path)
+    if is_preview:
+        return {"orig": "", "preview": raw, "version": version}
+    preview = f"{BASE}/api/mods/{int(mod_id)}/image-preview/0"
+    if version:
+        preview += "?v=" + urllib.parse.quote(version, safe="")
+    return {"orig": raw, "preview": preview, "version": version}
+
+
+def fetch_mod_image_url(mod_id: int) -> str:
+    """从模序详情接口解析外部原始图片 URL；返回空串表示没有可用原图。"""
+    url = f"{API}/mods/{int(mod_id)}"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0", "X-Modulus-Client": "web",
+        "Accept": "application/json", "Accept-Encoding": "gzip",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            raw = r.read()
+            if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                import gzip
+                raw = gzip.decompress(raw)
+            data = json.loads(raw.decode("utf-8", "ignore"))
+    except Exception as e:  # noqa: BLE001
+        raise ModulusError(f"详情请求失败：{e}") from e
+    m = data.get("mod") if isinstance(data, dict) else None
+    if not isinstance(m, dict):
+        m = data if isinstance(data, dict) else {}
+    cand = str(m.get("imageUrl") or "").strip()
+    if not cand:
+        images = m.get("images") or []
+        if images and isinstance(images[0], dict):
+            cand = str(images[0].get("url") or "").strip()
+    if cand.startswith("/"):
+        cand = BASE + cand
+    sp = urllib.parse.urlsplit(cand)
+    host = (sp.hostname or "").lower()
+    if sp.scheme != "https" or not host:
+        return ""
+    if host == "modulus.top" and "/image-preview/" in sp.path:
+        return ""
+    return cand
+
+
 def normalize_mod(m: dict, game: str) -> dict:
     mid = int(m.get("id") or 0)
     images = m.get("images") or []
@@ -56,6 +117,8 @@ def normalize_mod(m: dict, game: str) -> dict:
         image = images[0].get("url") or ""
     if image.startswith("/"):
         image = BASE + image
+    updated_ts = _to_ts(m.get("updatedAt") or "")
+    image_parts = split_modulus_image(image, mid, updated_ts)
     tags = []
     for t in (m.get("tags") or []):
         if isinstance(t, dict) and t.get("name"):
@@ -70,7 +133,7 @@ def normalize_mod(m: dict, game: str) -> dict:
         "author": (m.get("author") or "").strip(),
         "updated_at": (m.get("updatedAt") or "").strip(),
         "created_at": (m.get("createdAt") or "").strip(),
-        "updated_ts": _to_ts(m.get("updatedAt") or ""),
+        "updated_ts": updated_ts,
         "created_ts": _to_ts(m.get("createdAt") or ""),
         "downloads": int(m.get("downloadCount") or 0),
         "is_nsfw": 1 if m.get("isNsfw") else 0,
@@ -78,6 +141,9 @@ def normalize_mod(m: dict, game: str) -> dict:
         "mod_mode": (m.get("modMode") or "").strip(),
         "source_url": (m.get("sourceUrl") or "").strip(),
         "image_url": image,
+        "image_orig_url": image_parts["orig"],
+        "image_preview_url": image_parts["preview"],
+        "image_version": image_parts["version"],
         "web_url": f"{BASE}/mods/?mod={mid}",
         "has_direct": 1 if m.get("hasDirectInstall") else 0,
         "cdn_file_name": (m.get("cdnFileName") or "").strip(),

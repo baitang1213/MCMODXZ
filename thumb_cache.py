@@ -25,6 +25,41 @@ from pathlib import Path
 
 USER_AGENT = "MODXZ-thumbcache/1.0 (personal local tool)"
 
+# 服务端代理抓图只允许这些 HTTPS 主机；重定向每一跳都要重新校验。
+IMAGE_HOSTS = {
+    "images.gamebanana.com",
+    "staticdelivery.nexusmods.com",
+    "modulus.top",
+    "pic.imgdd.cc",
+    "pic1.imgdd.cc",
+    "i.ibb.co",
+}
+MAX_REDIRECTS = 4
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def image_mime(data: bytes) -> str:
+    """从图片内容识别 MIME；HTML/JSON 错误页返回空串。"""
+    b = data or b""
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return ""
+
+
+def _valid_image_url(url: str) -> bool:
+    try:
+        p = urllib.parse.urlsplit(str(url or ""))
+        return (p.scheme == "https" and (p.hostname or "").lower() in IMAGE_HOSTS
+                and p.username is None and p.password is None and p.port in (None, 443))
+    except Exception:  # noqa: BLE001
+        return False
+
 _GB_SIZE = re.compile(r"/\d{2,4}-90_")
 
 
@@ -56,6 +91,8 @@ class ThumbCache:
         self.cap_bytes = max(0, int(cap_bytes or 0))
         self._q: queue.PriorityQueue = queue.PriorityQueue(maxsize=8000)
         self._pending: set[tuple[int, str]] = set()
+        self._bad_until: dict[str, float] = {}
+        self._key_locks: dict[tuple[int, str], threading.Lock] = {}
         self._lock = threading.Lock()
         self._seq = 0
         self._seq_lock = threading.Lock()
@@ -74,21 +111,22 @@ class ThumbCache:
         h = hashlib.sha1((url or "").encode("utf-8")).hexdigest()[:8]
         return f"{int(mod_id)}-{h}.jpg"
 
-    def path_for(self, mod_id, url: str) -> Path:
+    def path_for(self, mod_id, url: str, key: str | None = None) -> Path:
         """分桶存放：thumbs/ab/123-hash.jpg。
 
         单目录堆几千个文件时，Windows 资源管理器与另存/删除都会变慢，
         按哈希前两位分 256 个子目录即可把单目录文件数降到几十个。
+        key 用于多候选共享缓存：同一 Mod 的不同候选 URL 使用同一稳定键。
         """
-        name = self._rel_name(mod_id, url)
+        name = self._rel_name(mod_id, key if key is not None else url)
         return self.root / name[:2] / name
 
     def _legacy_path(self, mod_id, url: str) -> Path:
         return self.root / self._rel_name(mod_id, url)
 
-    def get(self, mod_id, url: str) -> bytes | None:
+    def get(self, mod_id, url: str, key: str | None = None) -> bytes | None:
         """url 必须是调用方已按目标档位转换的（size_url），缓存键即该 URL 的哈希。"""
-        p = self.path_for(mod_id, url)
+        p = self.path_for(mod_id, url, key)
         try:
             if p.exists():
                 self.hits += 1
@@ -112,118 +150,227 @@ class ThumbCache:
         self.misses += 1
         return None
 
-    # ------------------------------------------------------------------ 预热
-    def enqueue(self, items, urgent: bool = False) -> int:
-        """items: [(mod_id, url)]。urgent=True 时插到队头（用户当前正在看的页）。
+    def get_by_key(self, mod_id, cache_key: str) -> bytes | None:
+        return self.get(mod_id, cache_key, cache_key)
 
-        全量预热会长期占用队列，前台翻页必须能插队，否则用户要排在几千个任务后面。
-        """
-        added = 0
+    # ------------------------------------------------------------------ 预热
+    def _enqueue_one(self, mid: int, key: str, candidates: list[str], rank: int) -> bool:
+        if not candidates:
+            return False
+        if self.path_for(mid, key, key).exists():
+            return False
+        pk = (mid, key)
+        with self._lock:
+            if pk in self._pending:
+                return False
+            self._pending.add(pk)
+        with self._seq_lock:
+            self._seq += 1
+            seq = self._seq
+        try:
+            self._q.put_nowait((rank, seq, (mid, key, tuple(candidates))))
+            return True
+        except queue.Full:
+            with self._lock:
+                self._pending.discard(pk)
+            return False
+
+    def enqueue(self, items, urgent: bool = False) -> int:
+        """items: [(mod_id, url)] 或 [(mod_id, cache_key, [url,...])]。"""
         rank = 0 if urgent else 1
+        added = 0
         for pair in items or []:
             try:
-                mid, url = int(pair[0]), str(pair[1] or "")
+                if len(pair) >= 3:
+                    mid, key = int(pair[0]), str(pair[1] or "")
+                    cands = [str(u) for u in (pair[2] or []) if str(u or "").strip()]
+                else:
+                    mid = int(pair[0]); url = str(pair[1] or "")
+                    key, cands = url, ([url] if url else [])
             except (TypeError, ValueError, IndexError):
                 continue
-            if not url:
+            if not key or not cands:
                 continue
-            # 注意：url 由调用方按目标档位转换（size_url）。这里曾强制 small_url，
-            # 结果 530 档永远无法入队/缓存，简介预览图永远 302 回源（22:38 修复）
-            if self.path_for(mid, url).exists():
-                continue
-            key = (mid, url)
-            with self._lock:
-                if key in self._pending:
-                    continue
-                self._pending.add(key)
-            with self._seq_lock:
-                self._seq += 1
-                seq = self._seq
-            try:
-                self._q.put_nowait((rank, seq, key))
+            if self._enqueue_one(mid, key, cands, rank):
                 added += 1
-            except queue.Full:
-                with self._lock:
-                    self._pending.discard(key)
-                break
         return added
 
-    @staticmethod
-    def _fetch(url: str, conns: dict, timeout: float, deadline: float | None = None) -> bytes | None:
-        """按 host 复用 TLS 连接下载单张图。
+    def enqueue_candidates(self, items, urgent: bool = False) -> int:
+        return self.enqueue(items, urgent=urgent)
 
-        实测（跨境图床）：每张新建连接 0.06 张/秒、10 张里 5 张握手超时；
-        复用连接 0.62 张/秒、10 张全成功——**握手是主要成本，不是带宽**。
-        conns 必须由单个 worker 独占（HTTPSConnection 不能跨线程共享）。
-        deadline：单任务总时限（慢速连接的 resp.read 不会触发 socket 超时，
-        没有总时限时 621KB 的原图能把 worker 卡 10 分钟）。
-        """
-        p = urllib.parse.urlsplit(url)
-        host = p.hostname or ""
-        if not host:
-            return None
-        path = p.path + (("?" + p.query) if p.query else "")
-        for attempt in range(3):
-            conn = conns.get(host)
-            try:
-                if conn is None:
-                    conn = http.client.HTTPSConnection(host, timeout=timeout)
-                    conns[host] = conn
-                conn.request("GET", path,
-                             headers={"User-Agent": USER_AGENT, "Connection": "keep-alive"})
-                resp = conn.getresponse()
-                chunks = []
-                total = 0
-                while True:
-                    chunk = resp.read(64 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    chunks.append(chunk)
-                    if total > 5 * 1024 * 1024:
-                        break
-                    if deadline and time.time() > deadline:
-                        raise TimeoutError("exceeds per-task deadline")
-                if resp.status != 200:
-                    raise OSError(f"HTTP {resp.status}")
-                return b"".join(chunks)
-            except Exception:               # noqa: BLE001
-                # 连接过期/CDN 主动断开/超时限：关掉重建，下一轮就是新连接
+    @staticmethod
+    def _fetch(url: str, conns: dict, timeout: float, deadline: float | None = None,
+               attempts: int = 3) -> bytes | None:
+        """按 host 复用 TLS 连接下载单张图；逐跳校验 HTTPS + 主机白名单。"""
+        current = str(url or "")
+        for attempt in range(max(1, int(attempts))):
+            hop = 0
+            retry_outer = False
+            while True:
+                if not _valid_image_url(current):
+                    return None
+                p = urllib.parse.urlsplit(current)
+                host = (p.hostname or "").lower()
+                path = p.path + (("?" + p.query) if p.query else "")
+                conn = conns.get(host)
                 try:
-                    if conn is not None:
-                        conn.close()
-                except Exception:           # noqa: BLE001
-                    pass
-                conns.pop(host, None)
-                if attempt < 2:
-                    time.sleep(0.4 * (attempt + 1))
+                    if conn is None:
+                        conn = http.client.HTTPSConnection(host, timeout=timeout)
+                        conns[host] = conn
+                    conn.request("GET", path, headers={
+                        "User-Agent": USER_AGENT, "Connection": "keep-alive",
+                        "Accept": "image/avif,image/webp,image/*,*/*;q=0.8"})
+                    resp = conn.getresponse()
+                    if resp.status in (301, 302, 303, 307, 308):
+                        loc = resp.getheader("Location") or ""
+                        try:
+                            resp.read()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        if not loc or hop >= MAX_REDIRECTS:
+                            return None
+                        nxt = urllib.parse.urljoin(current, loc)
+                        if not _valid_image_url(nxt):
+                            return None
+                        current = nxt
+                        hop += 1
+                        continue
+                    if resp.status != 200:
+                        raise OSError(f"HTTP {resp.status}")
+                    cl = resp.getheader("Content-Length")
+                    if cl and str(cl).isdigit() and int(cl) > MAX_IMAGE_BYTES:
+                        raise OSError("image too large")
+                    chunks = []
+                    total = 0
+                    while True:
+                        chunk = resp.read(64 * 1024)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > MAX_IMAGE_BYTES:
+                            raise OSError("image too large")
+                        chunks.append(chunk)
+                        if deadline and time.time() > deadline:
+                            raise TimeoutError("exceeds per-task deadline")
+                    data = b"".join(chunks)
+                    if not image_mime(data):
+                        raise OSError("response is not an image")
+                    return data
+                except Exception:               # noqa: BLE001
+                    try:
+                        if conn is not None:
+                            conn.close()
+                    except Exception:           # noqa: BLE001
+                        pass
+                    conns.pop(host, None)
+                    retry_outer = True
+                    break
+            if retry_outer and attempt + 1 < max(1, int(attempts)):
+                time.sleep(0.4 * (attempt + 1))
         return None
+
+    def _is_bad(self, url: str) -> bool:
+        with self._lock:
+            return self._bad_until.get(url, 0) > time.time()
+
+    def _key_lock(self, mod_id, key: str) -> threading.Lock:
+        k = (int(mod_id), str(key))
+        with self._lock:
+            lk = self._key_locks.get(k)
+            if lk is None:
+                lk = threading.Lock()
+                self._key_locks[k] = lk
+            return lk
+
+    def _mark_bad(self, url: str, seconds: float = 300) -> None:
+        with self._lock:
+            self._bad_until[url] = time.time() + seconds
+
+    def _fetch_candidates(self, candidates, conns: dict, timeout: float,
+                          deadline: float | None = None, attempts: int = 3) -> bytes | None:
+        for url in candidates or []:
+            if not _valid_image_url(url):
+                continue
+            if self._is_bad(url):
+                continue
+            data = self._fetch(url, conns, timeout, deadline, attempts=attempts)
+            if data:
+                with self._lock:
+                    self._bad_until.pop(url, None)
+                return data
+            self._mark_bad(url)
+        return None
+
+    def fetch_now(self, mod_id, cache_key: str, candidates, timeout: float = 5.0,
+                  attempts: int = 1) -> bytes | None:
+        """同步尝试候选图片（用于首次显示回退），成功后写入同一稳定缓存键。
+
+        按缓存键 single-flight：后台预热与前台请求不会同时抓同一张图。
+        """
+        p = self.path_for(mod_id, cache_key, cache_key)
+        try:
+            if p.exists():
+                return p.read_bytes()
+        except OSError:
+            pass
+        lk = self._key_lock(mod_id, cache_key)
+        if not lk.acquire(timeout=12.0):
+            return None
+        try:
+            try:
+                if p.exists():
+                    return p.read_bytes()
+            except OSError:
+                pass
+            deadline = time.time() + max(1.0, float(timeout) * max(1, len(candidates or [])))
+            data = self._fetch_candidates(candidates, {}, timeout, deadline, attempts=attempts)
+            if not data:
+                return None
+            try:
+                tmp = p.with_suffix(".part")
+                p.parent.mkdir(parents=True, exist_ok=True)
+                tmp.write_bytes(data)
+                os.replace(tmp, p)
+                self.stored += 1
+            except OSError:
+                pass
+            return data
+        finally:
+            lk.release()
 
     def _worker(self) -> None:
         conns: dict = {}                      # 每个 worker 独占自己的连接池
         while True:
-            _rank, _seq, (mid, url) = self._q.get()
+            _rank, _seq, (mid, key, candidates) = self._q.get()
             try:
-                p = self.path_for(mid, url)
+                p = self.path_for(mid, key, key)
                 if p.exists():
                     continue
-                deadline = time.time() + 90   # 单任务总时限 90s，防止慢速大图卡死 worker
-                data = self._fetch(url, conns, self.timeout, deadline)
-                if not data or len(data) < 256:
-                    self.failed += 1
+                lk = self._key_lock(mid, key)
+                if not lk.acquire(timeout=90):
                     continue
-                tmp = p.with_suffix(".part")
-                p.parent.mkdir(parents=True, exist_ok=True)
-                tmp.write_bytes(data)
-                os.replace(tmp, p)            # 原子落盘，避免半张图被读到
-                self.stored += 1
-                if self.cap_bytes > 0 and self.stored % 200 == 0:
-                    threading.Thread(target=self.enforce_cap, daemon=True).start()
+                try:
+                    if p.exists():
+                        continue
+                    deadline = time.time() + 90   # 单任务总时限 90s，防止慢速大图卡死 worker
+                    data = self._fetch_candidates(candidates, conns, self.timeout, deadline, attempts=2)
+                    if not data:
+                        self.failed += 1
+                        continue
+                    tmp = p.with_suffix(".part")
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    tmp.write_bytes(data)
+                    os.replace(tmp, p)            # 原子落盘，避免半张图被读到
+                    self.stored += 1
+                    if self.cap_bytes > 0 and self.stored % 200 == 0:
+                        threading.Thread(target=self.enforce_cap, daemon=True).start()
+                finally:
+                    lk.release()
             except Exception:                 # noqa: BLE001
                 self.failed += 1
             finally:
                 with self._lock:
-                    self._pending.discard((mid, url))
+                    self._pending.discard((mid, key))
                 self._q.task_done()
 
     def backlog(self) -> int:
