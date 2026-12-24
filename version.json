@@ -1,7 +1,7 @@
 {
- "version": "1.53.30",
- "notes": "v1.53.30：模序直链下载跳过 CDN HEAD 探测，直接使用已知文件大小并保留分段并发；同时包含 v1.53.29 的补预览图与边界修复。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.30/MODXZ-Setup-1.53.30.exe",
- "sha256": "490cdf6ee503a21ab400af08d41e87639ed2bde3f420d0c331e3ccf83ba7f39c",
- "size": 22145650
+ "version": "1.53.31",
+ "notes": "v1.53.31：从下载管理返回时恢复原来的 Mod 列表滚动位置；模序直链保留已知大小跳过 HEAD 探测，并增加夸克网盘备用入口。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.31/MODXZ-Setup-1.53.31.exe",
+ "sha256": "4f77eabc168047d2cc237e6dcadba9bbb21c6bdb8aead98901dbfc053adb6699",
+ "size": 22144345
 }

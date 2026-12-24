@@ -2764,6 +2764,7 @@ function mdRender() {
         <button class="mc-fav ${isMdFav(m.id) ? "faved" : ""}" data-mdfav="${m.id}" title="${isMdFav(m.id) ? "取消收藏" : "收藏"}">${isMdFav(m.id) ? "♥" : "♡"}</button>
         <button class="mc-btn main" data-mddl="${m.id}">下载</button>
         <button class="mc-btn alt" data-mddetail="${m.id}">详情</button>
+        ${m.quark_url ? `<a class="mc-btn alt" href="${esc(m.quark_url)}" data-openurl="${esc(m.quark_url)}" target="_blank" rel="noreferrer">夸克网盘</a>` : ''}
         ${m.download_url ? `<a class="mc-btn alt" href="${esc(m.download_url)}" data-openurl="${esc(m.download_url)}" target="_blank" rel="noreferrer">百度网盘</a>` : ''}
         <a class="mc-btn alt" href="${esc(m.web_url)}" data-openurl="${esc(m.web_url)}" target="_blank" rel="noreferrer">页面</a>
       </div>
@@ -2902,6 +2903,25 @@ document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", a
 
 /* ---------------- 侧栏导航 / 页面切换 ---------------- */
 let PAGE_VIEW = "market", PAGE_BACK = "market";
+const PAGE_SCROLL = {};
+function rememberViewScroll() {
+  PAGE_SCROLL[PAGE_VIEW] = Math.round(window.scrollY || 0);
+}
+function restoreViewScroll(k) {
+  const y = Number(PAGE_SCROLL[k] || 0);
+  requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)));
+}
+function enterSpecialPage(k) {
+  rememberViewScroll();
+  PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market");
+  setPageView(k);
+  window.scrollTo({ top: 0 });
+}
+function leaveSpecialPage() {
+  const back = PAGE_BACK || "market";
+  setPageView(back);
+  restoreViewScroll(back);
+}
 function setPageView(k) {
   VIEW_SEQ++;
   PAGE_VIEW = k;
@@ -2923,8 +2943,8 @@ function setPageView(k) {
 }
 document.querySelectorAll(".snav").forEach(a => a.addEventListener("click", () => {
   const k = a.dataset.snav;
-  if (k === "dl") { PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market"); setPageView("dl"); renderDownloads(); window.scrollTo({top:0}); return; }
-  if (k === "settings") { PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market"); setPageView("settings"); openSettings(); window.scrollTo({top:0}); return; }
+  if (k === "dl") { enterSpecialPage("dl"); renderDownloads(); return; }
+  if (k === "settings") { enterSpecialPage("settings"); openSettings(); return; }
   setPageView(k === "favorites" ? "favorites" : "market");
   S.page = 1; NX.page = 1;
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -3239,7 +3259,7 @@ $("#btnQuit").onclick = () => {
   post("/api/shutdown", {}).catch(() => {}).finally(done);
   setTimeout(done, 1500);
 };
-function closeSettings() { setPageView(PAGE_BACK || "market"); }
+function closeSettings() { leaveSpecialPage(); }
 $("#settingsClose").addEventListener("click", closeSettings);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
@@ -3269,7 +3289,7 @@ setInterval(checkUiVersion, 45000);
 
 /* ---------------- 应用内下载管理 ---------------- */
 let dlPollTimer = null;
-function openDlModal() { PAGE_BACK = (PAGE_VIEW === "favorites" ? "favorites" : "market"); setPageView("dl"); renderDownloads(); window.scrollTo({top:0}); }
+function openDlModal() { enterSpecialPage("dl"); renderDownloads(); }
 $("#dlAdd").onclick = async () => {
   const u = $("#dlUrl").value.trim();
   if (!/^https?:\/\//i.test(u)) { toast("请输入 http/https 开头的链接", "err"); return; }
@@ -3325,7 +3345,7 @@ async function renderDownloads() {
     if (active) { stopDlPoll(); dlPollTimer = setTimeout(renderDownloads, 1000); } else stopDlPoll();
   } catch (e) { /* 忽略 */ }
 }
-$("#dlClose").onclick = () => { stopDlPoll(); setPageView(PAGE_BACK || "market"); };
+$("#dlClose").onclick = () => { stopDlPoll(); leaveSpecialPage(); };
 $("#dlOpenDir").onclick = async () => { try { await post("/api/downloads/open", {}); } catch (e) { toast(e.message, "err"); } };
 $("#dlClear").onclick = async () => {
   try { const r = await post("/api/downloads/clear", {}); toast(`已清空 ${r.removed} 条记录`, "ok"); renderDownloads(); }
