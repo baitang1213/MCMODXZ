@@ -65,7 +65,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.8"
+APP_VERSION = "1.53.9"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -131,30 +131,41 @@ _MOD_IMG_RETRY_LOCK = threading.Lock()
 _MOD_IMG_RETRY_STATE: dict[str, tuple[int, float]] = {}
 _MOD_IMG_RETRY_MAX = 2
 _MOD_IMG_RETRY_WINDOW = 300.0
+_MOD_IMG_RETRY_MAX_KEYS = 2000
 
 
 def _allow_modulus_force_retry(cache_key: str) -> bool:
     """服务端限制“强制重试”次数，不能只依赖前端最多两次。
 
     同一个图片缓存键在 300 秒窗口内最多放行 2 次；重复 r=1 或 r=999
-    都不会无限绕过负缓存。窗口过期后自动恢复。
+    都不会无限绕过负缓存。状态表有硬上限，满时拒绝新键。
     """
     if not cache_key:
         return False
     now = time.time()
     with _MOD_IMG_RETRY_LOCK:
+        if len(_MOD_IMG_RETRY_STATE) >= _MOD_IMG_RETRY_MAX_KEYS:
+            cutoff = now - _MOD_IMG_RETRY_WINDOW
+            for k, (_c, ts) in list(_MOD_IMG_RETRY_STATE.items()):
+                if ts < cutoff:
+                    _MOD_IMG_RETRY_STATE.pop(k, None)
+        existed = cache_key in _MOD_IMG_RETRY_STATE
         count, last = _MOD_IMG_RETRY_STATE.get(cache_key, (0, 0.0))
         if now - last > _MOD_IMG_RETRY_WINDOW:
             count = 0
         if count >= _MOD_IMG_RETRY_MAX:
             return False
+        if not existed and len(_MOD_IMG_RETRY_STATE) >= _MOD_IMG_RETRY_MAX_KEYS:
+            return False
         _MOD_IMG_RETRY_STATE[cache_key] = (count + 1, now)
-        if len(_MOD_IMG_RETRY_STATE) > 2000:
-            cutoff = now - _MOD_IMG_RETRY_WINDOW
-            for k, (_c, ts) in list(_MOD_IMG_RETRY_STATE.items()):
-                if ts < cutoff:
-                    _MOD_IMG_RETRY_STATE.pop(k, None)
         return True
+
+
+def _modulus_force_retry_grant(want_force: bool, cache_key: str, cands: list[str]) -> bool:
+    """先确认有有效候选，再消费额度；无效 ID 不会扩张状态表。"""
+    if not want_force or not cache_key or not cands:
+        return False
+    return _allow_modulus_force_retry(cache_key)
 
 
 def _resolve_modulus_image_orig(ctx, mid: int, game: str) -> str:
@@ -1544,8 +1555,10 @@ def make_handler(ctx: AppContext):
                     return out
 
                 cache_key = info.get("cache_key") or f"modulus:{_mg}:{mid_i}:{rendition}"
-                force_retry = bool(want_force and _allow_modulus_force_retry(cache_key))
                 cands = _cands(info)
+                if not cands:
+                    return self._json({"error": "该 mod 没有缩略图"}, 404)
+                force_retry = _modulus_force_retry_grant(want_force, cache_key, cands)
                 data = ctx.thumbs.get_by_key(mid_i, cache_key) if ctx.thumbs else None
                 if not data and ctx.thumbs and cands:
                     data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0,
