@@ -1,7 +1,7 @@
 {
- "version": "1.53.33",
- "notes": "v1.53.33：修复按游戏与数据源保存浏览位置，设置/收藏/下载管理返回 MOD 都能回到原滚动位置；模序增加 PikPak 等其他网盘回退，按钮统一为“网盘”（夸克→百度→其他）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.33/MODXZ-Setup-1.53.33.exe",
- "sha256": "d877b07fe089d61a169e81e3f89a61d049191cb9167e1327ef0d0c94af7f1aa0",
- "size": 22145223
+ "version": "1.53.68",
+ "notes": "v1.53.68：补预览图全面重做（自动识别游戏、多格式、可取消、失败/未匹配明细、并发下载），修复同名误配、长路径与 AVIF/BMP 预览、选文件夹兼容性、链接表跨游戏串数据、下载器误删 .part 与同名覆盖等问题。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.68/MODXZ-Setup-1.53.68.exe",
+ "sha256": "8c1667489a60a04fe697b8a7843b1e84fb03d5d35d0f1e09270c575b15e1d15a",
+ "size": 22167278
 }

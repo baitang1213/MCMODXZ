@@ -109,6 +109,32 @@ def fetch_mod_image_url(mod_id: int) -> str:
     return cand
 
 
+def fetch_mod_netdisk(mod_id: int) -> dict:
+    """从模序详情接口取网盘链接（列表 API 不返回 PikPak 等字段）。"""
+    url = f"{API}/mods/{int(mod_id)}"
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0", "X-Modulus-Client": "web",
+        "Accept": "application/json", "Accept-Encoding": "gzip",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            raw = r.read()
+            if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                import gzip
+                raw = gzip.decompress(raw)
+            data = json.loads(raw.decode("utf-8", "ignore"))
+    except Exception as e:  # noqa: BLE001
+        raise ModulusError(f"详情请求失败：{e}") from e
+    m = data.get("mod") if isinstance(data, dict) else None
+    if not isinstance(m, dict):
+        m = data if isinstance(data, dict) else {}
+    return {
+        "quark_url": str(m.get("quarkDownloadUrl") or "").strip(),
+        "pikpak_url": str(m.get("pikpakDownloadUrl") or "").strip(),
+        "download_url": str(m.get("downloadUrl") or "").strip(),
+    }
+
+
 def normalize_mod(m: dict, game: str) -> dict:
     mid = int(m.get("id") or 0)
     images = m.get("images") or []

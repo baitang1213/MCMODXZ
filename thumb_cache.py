@@ -24,6 +24,9 @@ import urllib.request
 from pathlib import Path
 
 USER_AGENT = "MODXZ-thumbcache/1.0 (personal local tool)"
+# 只主动要我们能落盘、资源管理器也能显示的格式。AVIF 虽然能识别，但 Windows 默认没解码器，
+# 存成 preview.avif 用户反而看不到图，所以不主动协商 avif。
+ACCEPT_IMAGE = "image/webp,image/jpeg,image/png,image/gif;q=0.9,*/*;q=0.5"
 
 # 服务端代理抓图只允许这些 HTTPS 主机；重定向每一跳都要重新校验。
 IMAGE_HOSTS = {
@@ -49,6 +52,16 @@ def image_mime(data: bytes) -> str:
         return "image/webp"
     if b[:6] in (b"GIF87a", b"GIF89a"):
         return "image/gif"
+    if b[:2] == b"BM" and len(b) >= 18:
+        # BMP 要核到 DIB 头长度：随便一个以 "BM" 开头的文本文件不能当图片
+        if b[6:8] == b"\x00\x00":
+            dib = int.from_bytes(b[14:18], "little")
+            if dib in (12, 40, 52, 56, 64, 108, 124):
+                return "image/bmp"
+    # HEIF/AVIF：ftyp 盒 + 品牌。图床按 Accept 协商时可能直接回 AVIF
+    if len(b) >= 12 and b[4:8] == b"ftyp" and b[8:12] in (
+            b"avif", b"avis", b"heic", b"heix", b"heim", b"heis", b"mif1", b"msf1"):
+        return "image/avif"
     return ""
 
 
@@ -219,7 +232,7 @@ class ThumbCache:
                         conns[host] = conn
                     conn.request("GET", path, headers={
                         "User-Agent": USER_AGENT, "Connection": "keep-alive",
-                        "Accept": "image/avif,image/webp,image/*,*/*;q=0.8"})
+                        "Accept": ACCEPT_IMAGE})
                     resp = conn.getresponse()
                     if resp.status in (301, 302, 303, 307, 308):
                         loc = resp.getheader("Location") or ""

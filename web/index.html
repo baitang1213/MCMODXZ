@@ -453,7 +453,7 @@
   #settingsModal .settings-ctl input[type=text]{flex:1}
   #settingsModal .settings-ctl input[type=number]{flex:0 0 120px}
   #settingsModal .settings-help{font-size:11px;color:var(--muted)}
-  #settingsModal .settings-hint{font-size:11px;color:var(--muted);margin-top:4px}
+  #settingsModal .settings-hint{font-size:11px;color:var(--muted);margin-top:4px;word-break:break-all;overflow-wrap:anywhere}
   #settingsModal .settings-check{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer}
   #settingsModal .modal-card::-webkit-scrollbar{width:10px}
   #settingsModal .modal-card::-webkit-scrollbar-track{background:#14162c !important}
@@ -883,6 +883,7 @@
           <span class="settings-label">补预览图</span>
           <div class="settings-ctl">
             <button id="btnFixPrev" class="btn accent">开始补预览图</button>
+            <button id="btnFixPrevCancel" class="btn ghost hidden">取消</button>
             <span class="settings-help">扫描缺少 preview 图片的 Mod 文件夹，自动匹配游戏并下载预览图补齐</span>
           </div>
         </div>
@@ -2769,7 +2770,7 @@ function mdRender() {
         <button class="mc-fav ${isMdFav(m.id) ? "faved" : ""}" data-mdfav="${m.id}" title="${isMdFav(m.id) ? "取消收藏" : "收藏"}">${isMdFav(m.id) ? "♥" : "♡"}</button>
         <button class="mc-btn main" data-mddl="${m.id}">下载</button>
         <button class="mc-btn alt" data-mddetail="${m.id}">详情</button>
-        ${mdNetdiskUrl(m) ? `<a class="mc-btn alt" href="${esc(mdNetdiskUrl(m))}" data-openurl="${esc(mdNetdiskUrl(m))}" target="_blank" rel="noreferrer">网盘</a>` : ''}
+        <button class="mc-btn alt" data-mdnetdisk="${m.id}">网盘</button>
         <a class="mc-btn alt" href="${esc(m.web_url)}" data-openurl="${esc(m.web_url)}" target="_blank" rel="noreferrer">页面</a>
       </div>
     </div>
@@ -2789,8 +2790,13 @@ async function mdOpenDetail(id) {
       <div style="margin-top:10px"><a class="btn xs ghost" href="${esc(d.web_url || m.web_url || '')}" data-openurl="${esc(d.web_url || m.web_url || '')}" target="_blank" rel="noreferrer">打开模序页面 ↗</a></div>`;
   } catch (e) { $("#modDetailBody").textContent = "简介加载失败：" + e.message; }
 }
-$("#mdCardwrap").addEventListener("click", (e) => {
+$("#mdCardwrap").addEventListener("click", async (e) => {
   const fav = e.target.closest("[data-mdfav]"); if (fav) { toggleMdFavorite(parseInt(fav.dataset.mdfav)); return; }
+  const nd = e.target.closest("[data-mdnetdisk]"); if (nd) {
+    const m = MD.items.find(x => x.id === Number(nd.getAttribute("data-mdnetdisk")));
+    if (m) await mdOpenNetdisk(m);
+    return;
+  }
   const b = e.target.closest("[data-mddetail]"); if (!b) return;
   mdOpenDetail(Number(b.getAttribute("data-mddetail")));
 });
@@ -2802,6 +2808,17 @@ function mdOpenLogin() {
 }
 function mdNetdiskUrl(m) {
   return String(m.quark_url || m.download_url || m.pikpak_url || "").trim();
+}
+async function mdOpenNetdisk(m) {
+  let u = mdNetdiskUrl(m);
+  if (!u) {
+    try {
+      const r = await api("/api/modulus/links/" + m.id);
+      if (r && r.ok) u = String(r.quark_url || r.download_url || r.pikpak_url || "").trim();
+    } catch (e) { /* 下面统一提示 */ }
+  }
+  if (u) { openExt(u); toast("已打开网盘下载链接", "ok"); return; }
+  toast("该 Mod 暂无可用的网盘链接", "warn");
 }
 async function mdDoDownload(m) {
   // 下载优先级：模序账号直链 → 夸克网盘 → 百度网盘 → 其他网盘
@@ -2816,11 +2833,7 @@ async function mdDoDownload(m) {
       if (r && r.code === "LOGIN_REQUIRED") { _mdPendingDl = m.id; toast("请先登录模序账号，登录后自动继续直链下载", "warn"); mdOpenLogin(); return; }
     } catch (err) { /* 直链失败 → 继续走网盘 */ }
   }
-  if (m.quark_url) { openExt(m.quark_url); toast("已打开夸克网盘下载链接", "ok"); return; }
-  if (m.download_url) { openExt(m.download_url); toast("已打开百度网盘下载链接", "ok"); return; }
-  if (m.pikpak_url) { openExt(m.pikpak_url); toast("已打开其他网盘下载链接", "ok"); return; }
-  if (m.has_direct) { toast("直链需登录模序账号，请到模序页面下载", "warn"); openExt(m.web_url); return; }
-  toast("该 Mod 暂无可用的下载链接", "warn");
+  await mdOpenNetdisk(m);
 }
 $("#mdCardwrap").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-mddl]"); if (!b) return;
@@ -3098,6 +3111,7 @@ function openSettings() {
   nxLoadSettings().catch(() => {});
   mdAccountRefresh().catch(() => {});
   api("/api/health").then(h => { const el = $("#setVersion"); if (el) el.textContent = "版本：" + (h.version || "—"); }).catch(() => {});
+  resumeFixPrev();
   (() => { const vs = $("#setVersionStatus"); if (vs) vs.textContent = ""; })();
   api("/api/downloads").then(d => {
     const i = $("#setDlDir");
@@ -3274,17 +3288,54 @@ $("#dirPicker").addEventListener("change", async () => {
 $("#btnBrowseDlDir").onclick = () => { window._dlDirTouchTs = Date.now(); browseFolder("#setDlDir"); };
 $("#btnBrowsePrev").onclick = () => browseFolder("#setPrevFolder");
 let _fixPrevTimer = null;
-async function pollFixPreviews() {
-  try {
-    const s = await api("/api/fix_previews");
-    const hint = $("#fixPrevHint");
-    if (hint) hint.textContent = s.message || "";
-    if (!s.running && _fixPrevTimer) {
-      clearInterval(_fixPrevTimer); _fixPrevTimer = null;
-      const btn = $("#btnFixPrev"); if (btn) { btn.disabled = false; btn.textContent = "开始补预览图"; }
-    }
-  } catch (e) { /* 忽略轮询错误 */ }
+function renderFixPrevState(s) {
+  const hint = $("#fixPrevHint");
+  if (!hint || !s) return;
+  // 取消后 worker 还要收尾（cancelled=True、running=False），这段时间必须继续轮询，
+  // 否则界面会永远停在“正在取消…”，看不到最终的“已取消”统计。
+  const busy = !!s.running || !!s.cancelled;
+  const list = Array.isArray(s.unmatched) ? s.unmatched : [];
+  const total = Number(s.unmatched_total != null ? s.unmatched_total : list.length) || 0;
+  const failed = Array.isArray(s.failed) ? s.failed : [];
+  const failedTotal = Number(s.failed_total != null ? s.failed_total : failed.length) || 0;
+  let text = s.message || "";
+  if (!busy && total) {
+    text += `｜未匹配：${list.slice(0, 5).join("；")}${total > 5 ? ` 等 ${total} 个` : ""}`;
+  }
+  if (!busy && failedTotal) {
+    text += `｜失败：${failed.slice(0, 5).join("；")}${failedTotal > 5 ? ` 等 ${failedTotal} 个` : ""}`;
+  }
+  hint.textContent = text;
+  hint.title = list.concat(failed).join("\n");
+  const btn = $("#btnFixPrev");
+  const cancel = $("#btnFixPrevCancel");
+  if (cancel) {
+    cancel.classList.toggle("hidden", !busy);
+    if (s.cancelled) { cancel.disabled = true; cancel.textContent = "取消中…"; }
+    else if (s.running) { cancel.disabled = false; cancel.textContent = "取消"; }
+  }
+  if (busy) {
+    if (btn) { btn.disabled = true; btn.textContent = s.cancelled ? "取消中…" : "扫描中…"; }
+    if (!_fixPrevTimer) _fixPrevTimer = setInterval(pollFixPreviews, 1000);
+  } else if (_fixPrevTimer) {
+    clearInterval(_fixPrevTimer); _fixPrevTimer = null;
+    if (btn) { btn.disabled = false; btn.textContent = "开始补预览图"; }
+  }
 }
+async function pollFixPreviews() {
+  try { renderFixPrevState(await api("/api/fix_previews")); } catch (e) { /* 忽略轮询错误 */ }
+}
+function resumeFixPrev() {
+  // 关掉设置页再进来时要接着显示后台任务状态，不能把按钮变回可点（那会撞 409）
+  return api("/api/fix_previews").then(renderFixPrevState).catch(() => {});
+}
+$("#btnFixPrevCancel").onclick = async () => {
+  const b = $("#btnFixPrevCancel");
+  b.disabled = true; b.textContent = "取消中…";
+  try { await post("/api/fix_previews/cancel", {}); } catch (e) { /* 409 = 任务已结束 */ }
+  pollFixPreviews();
+  toast("已请求取消，处理完当前这一个就停", "warn");
+};
 $("#btnFixPrev").onclick = async () => {
   const folder = $("#setPrevFolder").value.trim();
   if (!folder) { toast("请先选择 Mod 文件夹", "warn"); return; }
@@ -3294,12 +3345,12 @@ $("#btnFixPrev").onclick = async () => {
   try {
     const r = await post("/api/fix_previews", { folder });
     if (r && r.error) throw new Error(r.error);
-    if ($("#fixPrevHint")) $("#fixPrevHint").textContent = r.message || "已开始…";
-    _fixPrevTimer = setInterval(pollFixPreviews, 1000);
+    renderFixPrevState(r);
     pollFixPreviews();
   } catch (e) {
     btn.disabled = false; btn.textContent = "开始补预览图";
     toast("补预览图失败：" + e.message, "err");
+    resumeFixPrev();   // 409（任务忙/正在取消）时接上后台状态，别让界面停在旧提示
   }
 };
 $("#btnQuit").onclick = () => {

@@ -254,6 +254,7 @@ CREATE TABLE IF NOT EXISTS char_cn_cache (
 -- 链接级发布时间（每个已抓取下载链接一行）
 CREATE TABLE IF NOT EXISTS link_published (
     source       TEXT NOT NULL,                 -- gb / nexus
+    game         TEXT NOT NULL DEFAULT '',      -- 所属游戏；Nexus 的 mod_id 各游戏各自编号，必须带 game
     mod_id       INTEGER NOT NULL,
     file_id      INTEGER NOT NULL DEFAULT 0,    -- 文件 id；缺失时用负序号占位
     file_name    TEXT NOT NULL DEFAULT '',      -- 文件名（导出可读性）
@@ -263,7 +264,7 @@ CREATE TABLE IF NOT EXISTS link_published (
     state        TEXT NOT NULL DEFAULT 'unknown',  -- ok / estimated / unknown
     basis        TEXT NOT NULL DEFAULT 'none',     -- file / mod / none
     updated_at   INTEGER,
-    PRIMARY KEY (source, mod_id, file_id)
+    PRIMARY KEY (source, game, mod_id, file_id)
 );
 """
 
@@ -506,6 +507,36 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         lp_cols = {r[1] for r in conn.execute("PRAGMA table_info(link_published)")}
         if lp_cols and "file_name" not in lp_cols:
             conn.execute("ALTER TABLE link_published ADD COLUMN file_name TEXT NOT NULL DEFAULT ''")
+        if lp_cols and "game" not in lp_cols:
+            # 旧表主键 (source, mod_id, file_id) 不含 game：Nexus 的 mod_id 是按游戏各自编号的，
+            # 不同游戏同 id 的链接会互相覆盖（同主键），导出时还会被 JOIN 成多行。
+            conn.execute("ALTER TABLE link_published RENAME TO link_published_old")
+            conn.executescript("""CREATE TABLE link_published (
+    source       TEXT NOT NULL,
+    game         TEXT NOT NULL DEFAULT '',
+    mod_id       INTEGER NOT NULL,
+    file_id      INTEGER NOT NULL DEFAULT 0,
+    file_name    TEXT NOT NULL DEFAULT '',
+    url          TEXT NOT NULL DEFAULT '',
+    published_ts INTEGER,
+    published_at TEXT,
+    state        TEXT NOT NULL DEFAULT 'unknown',
+    basis        TEXT NOT NULL DEFAULT 'none',
+    updated_at   INTEGER,
+    PRIMARY KEY (source, game, mod_id, file_id)
+);""")
+            conn.execute(
+                "INSERT INTO link_published "
+                "(source, game, mod_id, file_id, file_name, url, published_ts, published_at, "
+                " state, basis, updated_at) "
+                "SELECT source, CASE WHEN source='gb' "
+                "  THEN COALESCE((SELECT game FROM mods WHERE id=mod_id), '') ELSE '' END, "
+                " mod_id, file_id, file_name, url, published_ts, published_at, state, basis, updated_at "
+                "FROM link_published_old")
+            conn.execute("DROP TABLE link_published_old")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_lp_at ON link_published(published_at DESC)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_lp_state ON link_published(state)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_lp_mod ON link_published(source, mod_id)")
         dl_cols = {r[1] for r in conn.execute("PRAGMA table_info(downloads)")}
         if dl_cols and "tmp_dir" not in dl_cols:
             # 断点续传需要知道分片落在哪个临时目录，重启后据此接着下
@@ -603,10 +634,10 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         conn.commit()
 
     def _write_links(self, conn: sqlite3.Connection, source: str, mod_id: int,
-                     files: list[dict]) -> str:
+                     files: list[dict], game: str = "") -> str:
         """把链接级发布时间落表；返回该 Mod 最早发布时间（ISO8601 UTC）。
 
-        file_id 缺失时用负序号占位，保证 (source, mod_id, file_id) 唯一。
+        file_id 缺失时用负序号占位，保证 (source, game, mod_id, file_id) 唯一。
         """
         now = int(time.time())
         rows = []
@@ -617,17 +648,17 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                 fid = 0
             if fid <= 0:
                 fid = -(i + 1)
-            rows.append((source, int(mod_id), fid, f.get("name") or "", f.get("url") or "",
-                         f.get("published_ts"), f.get("published_at") or "",
+            rows.append((source, str(game or ""), int(mod_id), fid, f.get("name") or "",
+                         f.get("url") or "", f.get("published_ts"), f.get("published_at") or "",
                          f.get("published_state") or "unknown",
                          f.get("published_basis") or "none", now))
         if rows:
             conn.executemany(
                 """INSERT INTO link_published
-                   (source, mod_id, file_id, file_name, url, published_ts, published_at,
+                   (source, game, mod_id, file_id, file_name, url, published_ts, published_at,
                     state, basis, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)
-                   ON CONFLICT(source, mod_id, file_id) DO UPDATE SET
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(source, game, mod_id, file_id) DO UPDATE SET
                      file_name=excluded.file_name, url=excluded.url,
                      published_ts=COALESCE(excluded.published_ts, link_published.published_ts),
                      published_at=CASE WHEN excluded.published_at != ''
@@ -639,20 +670,20 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                                 THEN link_published.basis ELSE excluded.basis END,
                      updated_at=excluded.updated_at""", rows)
             # 作者删文件/换文件后，旧链接不能留在表里（否则导出会多出记录）
-            keep = {r[2] for r in rows}
+            keep = {r[3] for r in rows}
             stale = [e[0] for e in conn.execute(
-                "SELECT file_id FROM link_published WHERE source=? AND mod_id=?",
-                (source, int(mod_id))).fetchall() if e[0] not in keep]
+                "SELECT file_id FROM link_published WHERE source=? AND game=? AND mod_id=?",
+                (source, str(game or ""), int(mod_id))).fetchall() if e[0] not in keep]
             if stale:
                 conn.executemany(
-                    "DELETE FROM link_published WHERE source=? AND mod_id=? AND file_id=?",
-                    [(source, int(mod_id), fid) for fid in stale])
+                    "DELETE FROM link_published WHERE source=? AND game=? AND mod_id=? AND file_id=?",
+                    [(source, str(game or ""), int(mod_id), fid) for fid in stale])
         return earliest_published(files)
 
     def set_detail(self, detail: dict) -> None:
         conn = self._conn()
         mid = int(detail["id"])
-        row = conn.execute("SELECT added_ts, files_json FROM mods WHERE id=?", (mid,)).fetchone()
+        row = conn.execute("SELECT added_ts, files_json, game FROM mods WHERE id=?", (mid,)).fetchone()
         fallback = detail.get("added_ts") or (row["added_ts"] if row else None)
         # 详情自愈路径可能传入"没有时间"的文件记录；已抓到的时间不能被抹掉
         prev = {}
@@ -681,7 +712,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         # 接口偶发返回空列表时不要把已有快照洗成 0 个文件
         if not files and row is not None and (row["files_json"] or "[]") not in ("[]", ""):
             return
-        pub = self._write_links(conn, "gb", mid, files)
+        pub = self._write_links(conn, "gb", mid, files, (row["game"] if row else "") or "")
         desc_full = (detail.get("description") or "").strip()
         mirrors_json = json.dumps(detail.get("mirrors") or [], ensure_ascii=False)
         fmt_tag = guess_fmt_tag(detail.get("name") or "", desc_full,
@@ -885,11 +916,11 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             "fetched_mods": one("SELECT COUNT(*) FROM mods WHERE links_fetched=1 AND game=?", game),
             "failed_mods": one("SELECT COUNT(*) FROM mods WHERE last_error IS NOT NULL AND game=?", game),
             "total_files": total_files,
-            "last_sync_ts": int(self.get_meta("last_sync_ts" + sfx) or 0),
+            "last_sync_ts": self.meta_int("last_sync_ts" + sfx),
             "auto_sync_daily": (self.get_meta("auto_sync_daily") or "1") == "1",
-            "fetch_threads": max(0, min(10, int(self.get_meta("fetch_threads") or 0))),
+            "fetch_threads": max(0, min(10, self.meta_int("fetch_threads"))),
             "update_url": self.get_meta("update_url") or "",
-            "target_total": int(self.get_meta("total_count" + sfx) or 0) or one("SELECT COUNT(*) FROM mods WHERE game=?", game),
+            "target_total": self.meta_int("total_count" + sfx) or one("SELECT COUNT(*) FROM mods WHERE game=?", game),
             "game": game,
         }
 
@@ -968,7 +999,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         # 同上：空结果不覆盖已有快照
         if not norm and row is not None and (row["files_json"] or "[]") not in ("[]", ""):
             return
-        self._write_links(conn, "nexus", mid, norm)
+        self._write_links(conn, "nexus", mid, norm, game)
         conn.execute(
             """UPDATE nexus_mods SET files_json=?, file_count=?, files_fetched=1,
                                      fetched_at=?, last_error=NULL WHERE id=? AND game=?""",
@@ -1102,7 +1133,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                     (game,)).fetchone()[0]}] if conn.execute(
                     "SELECT COUNT(*) FROM nexus_mods WHERE game=? AND (char_tag IS NULL OR char_tag='')",
                     (game,)).fetchone()[0] else []),
-            "last_sync_ts": int(self.get_meta("nexus_last_sync" + sfx) or 0),
+            "last_sync_ts": self.meta_int("nexus_last_sync" + sfx),
         }
 
     def nexus_export_rows(self, f: dict) -> list[dict]:
@@ -1243,7 +1274,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                 "SELECT CASE WHEN mod_mode='' THEN '未标注' ELSE mod_mode END AS name, "
                 "COUNT(*) AS count FROM modulus_mods WHERE game=? GROUP BY 1 ORDER BY COUNT(*) DESC",
                 (game,)).fetchall()],
-            "last_sync_ts": int(self.get_meta("modulus_last_sync_ts" + sfx) or 0),
+            "last_sync_ts": self.meta_int("modulus_last_sync_ts" + sfx),
         }
 
     def modulus_get(self, mod_id: int, game: str = "wuwa") -> dict | None:
@@ -1323,7 +1354,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         conn = self._conn()
         sql = """
         SELECT * FROM (
-            SELECT l.source AS source, l.mod_id AS mod_id, m.name AS mod_name,
+            SELECT l.source AS source, l.game AS game, l.mod_id AS mod_id, m.name AS mod_name,
                    m.sub_cat AS category, m.url AS mod_url,
                    l.file_id AS file_id, l.file_name AS file_name, l.url AS url,
                    l.published_ts AS published_ts, l.published_at AS published_at,
@@ -1331,9 +1362,11 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             FROM link_published l LEFT JOIN mods m ON m.id = l.mod_id
             WHERE l.source = 'gb'
             UNION ALL
-            SELECT l.source, l.mod_id, n.name, n.category, n.url,
+            SELECT l.source, l.game, l.mod_id, n.name, n.category, n.url,
                    l.file_id, l.file_name, l.url, l.published_ts, l.published_at, l.state, l.basis
             FROM link_published l LEFT JOIN nexus_mods n ON n.id = l.mod_id
+              AND n.game = COALESCE(NULLIF(l.game, ''),
+                                    (SELECT MIN(game) FROM nexus_mods WHERE id = l.mod_id))
             WHERE l.source = 'nexus'
         )
         WHERE (? = 'all' OR source = ?) AND (? = 'all' OR state = ?)
@@ -1375,7 +1408,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                 stat[s] = stat.get(s, 0) + 1
 
         rows = conn.execute(
-            "SELECT id, added_ts, files_json, published_at FROM mods "
+            "SELECT id, added_ts, files_json, published_at, game FROM mods "
             "WHERE files_json IS NOT NULL AND files_json!='' ORDER BY id").fetchall()
         for i, r in enumerate(rows, 1):
             try:
@@ -1383,7 +1416,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             except json.JSONDecodeError:
                 files = []
             norm = [normalize_published(f, r["added_ts"]) for f in files]
-            pub = self._write_links(conn, "gb", r["id"], norm)
+            pub = self._write_links(conn, "gb", r["id"], norm, r["game"] or "")
             stat["gb_mods"] += 1
             stat["gb_links"] += len(norm)
             _tally(norm)
@@ -1395,7 +1428,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                 conn.commit()
 
         nrows = conn.execute(
-            "SELECT id, created_ts, files_json FROM nexus_mods "
+            "SELECT id, created_ts, files_json, game FROM nexus_mods "
             "WHERE files_json IS NOT NULL AND files_json!='' ORDER BY id").fetchall()
         for i, r in enumerate(nrows, 1):
             try:
@@ -1403,7 +1436,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             except json.JSONDecodeError:
                 files = []
             norm = [normalize_published(f, r["created_ts"]) for f in files]
-            self._write_links(conn, "nexus", r["id"], norm)
+            self._write_links(conn, "nexus", r["id"], norm, r["game"] or "")
             stat["nx_mods"] += 1
             stat["nx_links"] += len(norm)
             _tally(norm)
@@ -1461,6 +1494,16 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
     def get_meta(self, k: str, default: str | None = None) -> str | None:
         row = self._conn().execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
         return row[0] if row else default
+
+    def meta_int(self, k: str, default: int = 0) -> int:
+        """meta 里存数字时安全读取：缺失或写坏（如 "abc"）都回退默认值，别让统计接口 500。"""
+        raw = self.get_meta(k)
+        if raw in (None, ""):
+            return int(default)
+        try:
+            return int(float(raw))
+        except (TypeError, ValueError):
+            return int(default)
 
     def set_meta(self, k: str, v: str) -> None:
         conn = self._conn()

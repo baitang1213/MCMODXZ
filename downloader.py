@@ -119,9 +119,39 @@ def _looks_like_html(head: bytes) -> bool:
             or b"<html" in h[:256] or b"<!doctype" in h[:256])
 
 
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL",
+                 *("COM%d" % i for i in range(1, 10)),
+                 *("LPT%d" % i for i in range(1, 10))}
+
+
 def safe_name(name: str) -> str:
-    s = re.sub(r'[\\/:*?"<>|\r\n]+', "_", (name or "").strip()) or "download.bin"
-    return s[:150]
+    s = re.sub(r'[\\/:*?"<>|\r\n]+', "_", (name or "").strip())
+    s = s.strip(" .")                       # Windows 不允许结尾的点/空格
+    if not s or set(s) <= {"."}:            # "" / "." / ".." 都不是合法文件名（".." 还会指到上级目录）
+        return "download.bin"
+    if s.split(".", 1)[0].upper() in _WIN_RESERVED:   # CON/NUL/COM1 之类是设备名
+        s = "_" + s
+    return s[:150].rstrip(" .") or "download.bin"
+
+
+def unique_target(d, fname: str, used: set) -> tuple[str, Path]:
+    """目标文件已存在或被别的任务占用时自动加 (1)(2)…，避免静默覆盖已有文件。
+
+    更新安装包（MODXZ-*.exe）保持原名：更新流程按固定文件名去找它。
+    """
+    d = Path(d)
+    path = d / fname
+    if fname.lower().startswith("modxz-"):
+        return fname, path
+    base, ext = os.path.splitext(fname)
+    n = 1
+    while path.exists() or str(path).lower() in used:
+        fname = f"{base} ({n}){ext}"
+        path = d / fname
+        n += 1
+        if n > 500:
+            break
+    return fname, path
 
 
 class DownloadManager:
@@ -214,6 +244,16 @@ class DownloadManager:
         return d
 
     @staticmethod
+    def _path_key(p) -> str:
+        """路径比较键：大小写/斜杠/相对写法不同也算同一个文件（避免恢复出重复本地记录）。"""
+        if not p:
+            return ""
+        try:
+            return os.path.normcase(os.path.abspath(str(p)))
+        except (TypeError, ValueError):
+            return str(p).lower()
+
+    @staticmethod
     def _allowed(url: str) -> bool:
         return (urlsplit(url).scheme or "").lower() in ("http", "https")
 
@@ -250,7 +290,7 @@ class DownloadManager:
                     rec["phase"] = "应用退出时中断，重新点下载即可"
                 with self.lock:
                     self.items[rec["id"]] = rec
-                known_paths.add(rec.get("path") or "")
+                known_paths.add(self._path_key(rec.get("path") or ""))
         except Exception:  # noqa: BLE001
             return
         try:                               # 孤儿文件：目录里有、记录里没有 → 恢复为本地文件
@@ -262,7 +302,7 @@ class DownloadManager:
               for f in dd.iterdir():
                 if not f.is_file() or f.suffix.lower() not in (".zip", ".rar", ".7z"):
                     continue
-                if str(f) in known_paths:
+                if self._path_key(f) in known_paths:
                     continue
                 st = f.stat()
                 rec = {"id": "local" + uuid.uuid4().hex[:6], "url": "", "name": f.name,
@@ -295,18 +335,20 @@ class DownloadManager:
                     return x["id"], True
         did = uuid.uuid4().hex[:8]
         d = self.download_dir()
-        fname = safe_name(name)
-        entry = {"id": did, "url": url, "name": name, "orig_name": fname,
-                 "size": int(size or 0), "done": 0, "state": "queued",
-                 "phase": "排队中", "rate_bps": 0, "eta_s": None, "error": "", "via": "",
-                 "path": str(d / fname), "orig_path": str(d / fname),
-                 "tmp_dir": str(d / TMP_DIRNAME / did), "tmp_note": "",
-                 "started_at": int(time.time()),
-                 "needs_probe": not size,
-                 "_want_size": int(size or 0),
-                 "strict_hosts": list(strict_hosts or []),
-                 "mod_id": int(mod_id) if mod_id else None}
         with self.lock:
+            # 选名 + 入表放在同一把锁里，避免两个并发请求挑到同一个文件名
+            used = {str(x.get("path") or "").lower() for x in self.items.values()}
+            fname, target = unique_target(d, safe_name(name), used)
+            entry = {"id": did, "url": url, "name": name, "orig_name": fname,
+                     "size": int(size or 0), "done": 0, "state": "queued",
+                     "phase": "排队中", "rate_bps": 0, "eta_s": None, "error": "", "via": "",
+                     "path": str(target), "orig_path": str(target),
+                     "tmp_dir": str(d / TMP_DIRNAME / did), "tmp_note": "",
+                     "started_at": int(time.time()),
+                     "needs_probe": not size,
+                     "_want_size": int(size or 0),
+                     "strict_hosts": list(strict_hosts or []),
+                     "mod_id": int(mod_id) if mod_id else None}
             self.items[did] = entry
             self._responses[did] = []
             self._ensure_tmp_dir(entry)   # 持锁建目录：清扫线程不会看到"未入表"的目录
@@ -504,7 +546,12 @@ class DownloadManager:
                         f.unlink(missing_ok=True)
                     except OSError:
                         pass
-            # 旧式残留（≤1.49.11 直接写在下载目录的 .part/.part.sN）：只清非活跃任务
+            # 旧式残留（≤1.49.11 直接写在下载目录的 .part/.part.sN）：只清本程序自己任务的
+            # 临时文件。用户自己（或 Firefox 等浏览器）留在下载目录里的 *.part 不能动。
+            with self.lock:
+                known_targets = {str(e.get("path") or "").lower()
+                                 for e in self.items.values()}
+            active_lower_paths = {str(p).lower() for p in active_paths if p}
             for f in d.glob("*.part*"):
                 name = f.name
                 if name.endswith(".part"):
@@ -513,8 +560,11 @@ class DownloadManager:
                     base = name.split(".part.s")[0]
                 else:
                     continue
-                if str(d / base) in active_paths:
+                tgt = str(d / base).lower()
+                if tgt in active_lower_paths:
                     continue        # 活跃任务的临时文件，保留
+                if tgt not in known_targets:
+                    continue        # 不是本程序任务的目标 → 别人的文件，别删
                 f.unlink(missing_ok=True)
             # 任务临时目录：不在活跃表里的整目录删除（崩溃/强杀/清理失败残留）
             root = d / TMP_DIRNAME

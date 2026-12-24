@@ -111,7 +111,8 @@ def _extract_mirrors(html: str) -> list[dict]:
             continue
         host = parts[2]
         for key, label in MIRROR_HOSTS:
-            if key in host:
+            # 精确主机或子域才算；否则 github.com.evil.com 也会被当成 GitHub
+            if host == key or host.endswith("." + key):
                 if u not in seen:
                     seen.add(u)
                     out.append({"label": label, "url": u})
@@ -194,12 +195,14 @@ class GameBananaClient:
             except urllib.error.HTTPError as e:
                 last_err = e
                 if e.code in (403, 429, 500, 502, 503, 504, 520, 521, 522, 524):
-                    time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
+                    if attempt < self.max_retries:
+                        time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
                     continue
                 raise GBError(f"HTTP {e.code}：{url}") from e
             except Exception as e:  # noqa: BLE001 —— 网络类异常统一退避重试
                 last_err = e
-                time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
+                if attempt < self.max_retries:
+                    time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
         raise GBError(f"请求失败（已重试 {self.max_retries} 次）：{last_err}｜{url}")
 
     # ------------------------------------------------------------------ 业务

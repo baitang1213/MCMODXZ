@@ -31,6 +31,7 @@ def lookup_char_cn_status(game: str, name: str, retries: int = 3, timeout: float
         return {"name": "", "source": "not_found", "failed": False, "error": None}
     out = ""
     err = ""
+    from_eryou = False
     for attempt in range(max(1, retries)):
         try:
             u = ("https://wiki.biligame.com/" + path + "/api.php?action=query&list=search&srsearch="
@@ -46,8 +47,8 @@ def lookup_char_cn_status(game: str, name: str, retries: int = 3, timeout: float
                     break
             if not out and arr and arr[0].get("title"):
                 out = str(arr[0]["title"])
-            if out:
-                break
+            # 请求本身成功了（哪怕没搜到）：不重试。之前没命中也会重试 3 次、白等 1.5 秒
+            break
         except Exception as e:  # noqa: BLE001
             err = f"{type(e).__name__}: {str(e)[:160]}"
         if attempt + 1 < retries:
@@ -55,11 +56,14 @@ def lookup_char_cn_status(game: str, name: str, retries: int = 3, timeout: float
     if not out and game == "silver":
         try:
             out = _lookup_silver_eryou(name)
+            from_eryou = bool(out)
         except Exception as e:  # noqa: BLE001
             err = f"{type(e).__name__}: {str(e)[:160]}"
     if out:
         _CACHE[key] = out
-        return {"name": out, "source": "bwiki" if not (game == "silver" and out) else "eryou",
+        # 原来写的是 `not (game == "silver" and out)`：只要 out 非空，silver 永远被标成
+        # eryou，哪怕结果其实来自 BWiki。改成按实际来源标记。
+        return {"name": out, "source": "eryou" if from_eryou else "bwiki",
                 "failed": False, "error": None}
     return {"name": "", "source": "error" if err else "not_found",
             "failed": bool(err), "error": err or None}

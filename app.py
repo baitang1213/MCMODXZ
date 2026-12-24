@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -24,15 +25,22 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-# 打包模式（PyInstaller）：web 等只读资源在 _MEIPASS 临时目录，数据/工作目录在 exe 旁
-if getattr(sys, "frozen", False):
+# 打包模式（PyInstaller）：web 等只读资源在 _MEIPASS 临时目录，数据/工作目录在 exe 旁。
+# 注意：exe 旁可能残留安装器放下的 .py（server.py 等），frozen 时绝不能让它排在
+# bundle 前面，否则会出现“exe 是 1.53.35、接口却报 1.53.36”这种模块错位；
+# 这里只把它追加到末尾，bundle 里的模块永远优先。
+_FROZEN = bool(getattr(sys, "frozen", False))
+if _FROZEN:
     BASE = Path(sys.executable).resolve().parent
     RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE))
 else:
     BASE = Path(__file__).resolve().parent
     RESOURCE_DIR = BASE
 if str(BASE) not in sys.path:
-    sys.path.insert(0, str(BASE))
+    if _FROZEN:
+        sys.path.append(str(BASE))
+    else:
+        sys.path.insert(0, str(BASE))
 
 from gb_client import GAME_IDS, GameBananaClient          # noqa: E402
 from nexus_client import GAME_DOMAINS, NexusClient            # noqa: E402
@@ -80,6 +88,24 @@ def _local_json(url: str, timeout: float = 2.0) -> dict:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(url, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
+
+
+def _safe_float(v, default: float) -> float:
+    """把 meta 里的字符串转 float；缺失/损坏（比如 "abc"）时回退默认值，别让启动崩掉。"""
+    if v in (None, ""):
+        return float(default)
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _url_host(host: str) -> str:
+    """URL 里的主机写法：IPv6 字面量要加方括号（http://[::1]:8767/）。"""
+    h = str(host or "").strip()
+    if ":" in h and not h.startswith("["):
+        return f"[{h}]"
+    return h
 
 
 def port_free(port: int) -> bool:
@@ -159,18 +185,44 @@ def run_uninstaller() -> int:
     return 0
 
 
-def _post_json(url: str, obj: dict, timeout: float = 30.0) -> dict:
+def _post_json(url: str, obj: dict, timeout: float = 30.0, headers: dict | None = None) -> dict:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    h = {"Content-Type": "application/json"}
+    if headers:
+        h.update(headers)
     req = urllib.request.Request(url, data=json.dumps(obj).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+                                 headers=h, method="POST")
     with opener.open(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
-def deliver_nxm(nxm_url: str, base: Path) -> int:
-    """nxm:// 协议入口：把链接交给应用实例处理；实例未运行时先启动应用。"""
+def _token_from_html(html: str) -> str:
+    m = re.search(r'__MCMX_TOKEN__\s*=\s*"([^"]+)"', html or "")
+    return m.group(1) if m else ""
+
+
+def _local_token(port: int) -> str:
+    """取本机服务本次会话的令牌（首页里注入的 window.__MCMX_TOKEN__）。
+
+    /api/nexus/nxm 和其它 /api/* 一样要令牌；nxm:// 入口不是浏览器，拿不到页面里的
+    变量，只能先请求一次首页。只走 127.0.0.1 并绕过系统代理。
+    """
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{int(port)}/", timeout=5) as r:
+            return _token_from_html(r.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def deliver_nxm(nxm_url: str, base: Path, data_dir: Path | None = None) -> int:
+    """nxm:// 协议入口：把链接交给应用实例处理；实例未运行时先启动应用。
+
+    data_dir 要跟着启动参数 --data 走，否则自定义数据目录时永远找不到实例的 app.port。
+    """
     print(f"[nxm] 收到请求：{nxm_url[:140]}")
-    port = existing_instance(Path(base) / "data")
+    dd = Path(data_dir) if data_dir is not None else Path(base) / "data"
+    port = existing_instance(dd)
     if port is None:
         print("[nxm] 应用未运行，先启动应用…")
         bat = base / "MODXZ-App.bat"
@@ -184,14 +236,16 @@ def deliver_nxm(nxm_url: str, base: Path) -> int:
             return 1
         for _ in range(60):            # 最多等 30 秒
             time.sleep(0.5)
-            port = existing_instance(Path(base) / "data")
+            port = existing_instance(dd)
             if port:
                 break
         if port is None:
             print("[nxm] 等待应用启动超时")
             return 1
     try:
-        resp = _post_json(f"http://127.0.0.1:{port}/api/nexus/nxm", {"url": nxm_url})
+        tok = _local_token(port)
+        resp = _post_json(f"http://127.0.0.1:{port}/api/nexus/nxm", {"url": nxm_url},
+                          headers={"X-MCMX-Token": tok} if tok else None)
         item = resp.get("item") or {}
         if item.get("ok"):
             print(f"[nxm] 已获取直链并复制到剪贴板：{str(item.get('link', ''))[:80]}…")
@@ -357,7 +411,7 @@ def main() -> int:
 
     # nxm:// 协议入口（由注册表处理器调用）：转发给实例处理后立即退出
     if args.nxm.strip():
-        return deliver_nxm(args.nxm.strip(), BASE)
+        return deliver_nxm(args.nxm.strip(), BASE, data_dir)
 
     # 防双开：已有实例时只打开窗口
     running = existing_instance(data_dir)
@@ -370,7 +424,7 @@ def main() -> int:
 
     store = Store(data_dir / "wuwa_mods.db")
     saved = store.get_meta("min_interval")
-    interval = float(saved) if saved else args.interval
+    interval = _safe_float(saved, args.interval)
     client = GameBananaClient(min_interval=interval)
 
     def nexus_factory(game: str = "wuwa"):
@@ -407,7 +461,7 @@ def main() -> int:
         print(f"[x] 启动失败：地址 {args.host}:{port} 不可用（{e}）")
         return 1
 
-    url = f"http://{args.host}:{port}/"
+    url = f"http://{_url_host(args.host)}:{port}/"
     st = store.stats()
     ns = store.nexus_stats()
     print("=" * 62)

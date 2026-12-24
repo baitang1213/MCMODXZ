@@ -33,7 +33,7 @@ from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
 from thumb_cache import size_url, small_url, image_mime
 from tasks import TaskBusy, TaskManager
 from char_cn_lookup import lookup_char_cn_status
-from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout, fetch_mod_image_url as modulus_fetch_image_url)
+from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout, fetch_mod_image_url as modulus_fetch_image_url, fetch_mod_netdisk as modulus_fetch_netdisk)
 
 
 
@@ -66,7 +66,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.33"
+APP_VERSION = "1.53.68"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -177,8 +177,8 @@ def _modulus_detail_retry_candidates(orig: str) -> list[str]:
 # ------------------------------------------------------------------ Mod 文件夹补预览图
 FIXPREV_LOCK = threading.Lock()
 FIXPREV_STATE = {
-    "running": False, "folder": "", "game": "", "total": 0, "done": 0,
-    "fixed": 0, "errors": 0, "skipped": 0, "unmatched": [], "message": "",
+    "running": False, "cancelled": False, "folder": "", "game": "", "total": 0, "done": 0,
+    "fixed": 0, "errors": 0, "skipped": 0, "unmatched": [], "failed": [], "message": "",
     "started_at": 0, "finished_at": 0,
 }
 
@@ -192,22 +192,48 @@ def _fixprev_snapshot() -> dict:
     with FIXPREV_LOCK:
         d = dict(FIXPREV_STATE)
         d.setdefault("skipped", 0)
-        d["unmatched"] = list(FIXPREV_STATE.get("unmatched") or [])[-200:]
+        full = list(FIXPREV_STATE.get("unmatched") or [])
+        d["unmatched"] = full[-200:]
+        d["unmatched_total"] = len(full)      # 明细只回传最后 200 条，计数用全量
+        failed = list(FIXPREV_STATE.get("failed") or [])
+        d["failed"] = failed[-200:]
+        d["failed_total"] = len(failed)
         return d
+
+
+_TAG_UNITS = (r"(?:k|p|i|fps|bit|hz|f|beta|alpha|preview|demo|test|free|paid|update|fix|"
+              r"hotfix|patch|final|build|ver|version|测试|正式|更新|修复|汉化|版)")
+# 只剥“纯版本/规格”方括号：原来的 [^\]\)】）]* 太贪，会把 [2B]（角色名）整段吃掉，
+# 归一化后只剩 outfit，匹配直接失准。
+_VERSION_BRACKET = re.compile(
+    rf"[\[\(【（]\s*v?\d+(?:\.\d+)*(?:\s*{_TAG_UNITS})?\s*[\]\)】）]", re.I)
+_TAG_BRACKET = re.compile(
+    r"[\[\(【（]\s*(?:beta|alpha|free|paid|付费|免费|测试|正式|更新|version|ver)"
+    r"[^\]\)】）]*[\]\)】）]", re.I)
 
 
 def _norm_name(s: str) -> str:
     s = str(s or "").lower()
     s = re.sub(r"^(disabled_|disbaled_)", "", s)
     s = re.sub(r"^序列\d+[-_ ]*", "", s)
-    # 去掉常见版本/发布标签，但保留 [CHROMA] 这类有区分度的标签
-    s = re.sub(r"[\[\(【（]\s*v?\d+(?:\.\d+)*[^\]\)】）]*[\]\)】）]", "", s, flags=re.I)
-    s = re.sub(r"[\[\(【（]\s*(?:beta|alpha|free|paid|付费|免费|测试|正式|更新|version|ver)[^\]\)】）]*[\]\)】）]", "", s, flags=re.I)
+    # 去掉常见版本/发布标签，但保留 [CHROMA]、[2B] 这类有区分度的标签
+    s = _VERSION_BRACKET.sub("", s)
+    s = _TAG_BRACKET.sub("", s)
     s = re.sub(r"(?:^|[-_ ])v?\d+(?:\.\d+)+\s*$", "", s, flags=re.I)
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", s)
 
 
-def _name_match_score(a: str, b: str) -> int:
+def _anagram_key(s: str) -> str:
+    """字符排序键；名字不足 10 个字符时返回空串（那种名字不参与词序匹配）。"""
+    return "".join(sorted(s)) if len(s) >= 10 else ""
+
+
+def _name_match_score(a: str, b: str, ka: str | None = None, kb: str | None = None) -> int:
+    """两个已归一化名字的相似度。
+
+    ka/kb 可选：调用方预先算好的 `_anagram_key`。批量匹配时预算好，避免每一对
+    都做两次 sorted()——上万个 Mod 乘上百个文件夹时那是主要开销。
+    """
     if not a or not b:
         return 0
     if a == b:
@@ -215,9 +241,14 @@ def _name_match_score(a: str, b: str) -> int:
     shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
     if len(shorter) < 4:
         return 0
-    if len(shorter) >= 10 and sorted(shorter) == sorted(longer):
-        # 词序不同的同一名称（如 phrolovabloodyrose / bloodyrosephrolova）
-        return 950
+    if len(shorter) >= 10:
+        if ka is None:
+            ka = _anagram_key(a)
+        if kb is None:
+            kb = _anagram_key(b)
+        if ka and kb and ka == kb:
+            # 词序不同的同一名称（如 phrolovabloodyrose / bloodyrosephrolova）
+            return 950
     if shorter in longer:
         # 包含但比例过低时继续走前缀规则，不能直接判 0
         ratio = len(shorter) / max(1, len(longer))
@@ -246,14 +277,139 @@ def _pick_preview_match(scored: list, parent_scored: list):
     return _top(scored) or _top(parent_scored)
 
 
+def _osp(p: str) -> str:
+    """Windows 长路径：绝对路径超过 240 字符时加 \\\\?\\ 前缀。
+
+    Windows 默认可执行程序不带 longPathAware 清单时，超过 MAX_PATH(260) 的
+    目录 os.walk/open 直接失败，深层的 Mod 会“凭空消失”；加上前缀就能读写。
+    """
+    if os.name != "nt":
+        return p
+    ap = os.path.abspath(p)
+    if ap.startswith("\\\\?\\") or len(ap) < 240:
+        return ap
+    if ap.startswith("\\\\"):                # UNC 共享要写成 \\?\UNC\server\share\…
+        return "\\\\?\\UNC\\" + ap[2:]
+    return "\\\\?\\" + ap
+
+
+def _ps_folder_script(init: str = "") -> str:
+    """PowerShell 原生文件夹选择框脚本（单引号转义成两个单引号）。"""
+    safe = str(init or "").replace("'", "''")
+    return ("$ErrorActionPreference='Stop';"
+            "$shell=New-Object -ComObject Shell.Application;"
+            f"$f=$shell.BrowseForFolder(0,'选择 Mod 文件夹',0x0001,'{safe}');"
+            "if($f -eq $null){''}else{$f.Self.Path}")
+
+
+def _pick_folder_powershell(init: str = "") -> str | None:
+    """不依赖系统 Python 的文件夹选择：PowerShell + Shell.Application。
+
+    选中返回绝对路径，用户取消返回 ""，PowerShell 不可用返回 None。
+    """
+    if os.name != "nt":
+        return None
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-Command", _ps_folder_script(init)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=900,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:  # noqa: BLE001
+        return None
+    lines = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    pth = os.path.normpath(lines[-1])
+    return pth if os.path.isdir(pth) else ""
+
+
+def _folder_fingerprints(files) -> set:
+    """把浏览器给的 (webkitRelativePath, size) 变成可比对的指纹集合。
+
+    浏览器给的是「选中的文件夹名/子路径」，而评分用的是相对候选目录的 relpath
+    （不含文件夹名）——不补这一层指纹永远对不上，同名文件夹就没法消歧。
+    入参不是列表（如字符串）、元素不是对象时直接跳过，别让接口 500。
+    """
+    out: set = set()
+    if not isinstance(files, (list, tuple)):
+        return out
+    for f in files[:150]:
+        if not isinstance(f, dict):
+            continue
+        try:
+            sz = int(f.get("s") or 0)
+        except (TypeError, ValueError):
+            continue
+        raw = str(f.get("p") or "").replace("/", "\\").strip("\\").lower()
+        if not raw:
+            continue
+        out.add((raw, sz))
+        if "\\" in raw:                     # 去掉第一段（选中的文件夹名）
+            out.add((raw.split("\\", 1)[1], sz))
+    return out
+
+
+def _score_folder(dd: str, picked: set) -> int:
+    """候选目录里能对上 (相对路径, 大小) 的文件数；越多越像用户选的那个目录。"""
+    if not picked:
+        return 0
+    sc, cnt = 0, 0
+    for dp, _dns, fns in os.walk(dd):
+        cnt += 1
+        if cnt > 4000:
+            break
+        for fn in fns:
+            full = os.path.join(dp, fn)
+            try:
+                sz = os.path.getsize(full)
+            except OSError:
+                continue
+            if (os.path.relpath(full, dd).lower(), sz) in picked:
+                sc += 1
+    return sc
+
+
+def _walk_find_dir(root: str, name_l: str, skip: set, max_dirs: int = 200000,
+                   deadline: float | None = None) -> list[str]:
+    """在 root 下找名字等于 name_l 的目录（深度≤5、目录数受限、可设总时限）。
+
+    没有时限时，扫整个盘可能跑几分钟，而 HTTP 线程是单线程的、前端只等 90 秒——
+    超时后用户只会看到失败。这里把预算交出去，到时限就带着已找到的返回。
+    """
+    hits: list[str] = []
+    if not name_l:
+        return hits
+    base = _osp(root)
+    cnt = 0
+    for dirpath, dirnames, _fns in os.walk(base):
+        cnt += 1
+        if deadline is not None and time.time() > deadline:
+            dirnames[:] = []
+            break
+        rel = dirpath[len(base):]
+        if len(rel.split(os.sep)) > 5:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [x for x in dirnames
+                       if not x.startswith(("$", ".")) and x.lower() not in skip]
+        if cnt > max_dirs:              # 到量后只收窄、不立刻结束（同层兄弟还能看到）
+            dirnames[:] = []
+        if os.path.basename(dirpath).rstrip("\\/").lower() == name_l:
+            hits.append(dirpath)
+    return hits
+
+
 def _has_preview_file(folder: str) -> bool:
     try:
-        for name in os.listdir(folder):
+        base = _osp(folder)
+        for name in os.listdir(base):
             low = name.lower()
-            if not (low.startswith("preview.") and low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif"))):
+            if not (low.startswith("preview.") and low.endswith((".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp", ".avif"))):
                 continue
             try:
-                fp = os.path.join(folder, name)
+                fp = os.path.join(base, name)
                 if os.path.getsize(fp) < 16:
                     continue
                 with open(fp, "rb") as f:
@@ -268,32 +424,65 @@ def _has_preview_file(folder: str) -> bool:
 
 
 def _ancestor_has_preview(folder: str, root: str) -> bool:
+    """父目录已有预览图时跳过嵌套变体。
+
+    只检查选择目录内部的父级；选择目录本身往往只是“装 Mod 的文件夹”，
+    那里放一张封面图不代表所有子 Mod 都已有预览，不能因此全部跳过。
+    """
     cur = os.path.abspath(folder)
     root = os.path.abspath(root)
-    while os.path.normcase(cur) != os.path.normcase(root):
+    while True:
         parent = os.path.dirname(cur)
         if parent == cur:
-            break
-        cur = parent
-        if _has_preview_file(cur):
+            return False
+        if os.path.normcase(parent) == os.path.normcase(root):
+            return False                    # 走到选择目录就停，不把容器自己算进去
+        try:
+            if os.path.commonpath([root, parent]) != root:
+                return False                # 越出选择目录
+        except ValueError:
+            return False
+        if _has_preview_file(parent):
             return True
-    return False
+        cur = parent
 
 
-STRONG_MOD_EXTS = (".pak", ".ucas", ".utoc", ".bundle", ".assets", ".dll", ".asi", ".lua",
-                   ".zip", ".rar", ".7z")
+ARCHIVE_EXTS = (".zip", ".rar", ".7z")
+# 真正能单独说明“这是 Mod”的文件；.dll/.asi/.lua 太常见（普通程序目录里到处都有），
+# 单独出现不算 Mod，必须和 mod.ini/enabled.txt/main.lua/pak 之类同时出现。
+STRONG_MOD_EXTS = (".pak", ".ucas", ".utoc", ".bundle", ".assets")
+CODE_MOD_EXTS = (".dll", ".asi", ".lua")
+SOLID_MOD_EXTS = tuple(e for e in STRONG_MOD_EXTS if e not in ARCHIVE_EXTS)
 WEAK_MOD_EXTS = (".hlsl", ".buf", ".dds", ".ib")
 MOD_FILE_EXTS = STRONG_MOD_EXTS + WEAK_MOD_EXTS
 
 
+UE_WRAPPER_DIRS = ("paks", "~mods", "content")
+_ROOT_MARKERS = ("mod.ini", "mod.json", ".jasm_modconfig.json", "d3dx.ini")
+
+
+def _has_root_marker(d: str) -> bool:
+    """目录自身带显式 Mod 标记时，它就是根，不该再按包装目录名往上爬。"""
+    try:
+        low = {n.lower() for n in os.listdir(d)}
+    except OSError:
+        return False
+    return any(m in low for m in _ROOT_MARKERS)
+
+
 def _mod_root_for_candidate(dp: str, root: str | None = None) -> str:
-    """Content/Paks 之类深层 Mod 文件，向上找回 Mod 根目录（不得越出选择目录）。"""
+    """Content/Paks/~mods 之类深层 Mod 文件，向上找回 Mod 根目录（不得越出选择目录）。
+
+    UE 游戏常见 `Mod\\Content\\Paks\\xxx.pak`，也有 `Mod\\~mods\\xxx.pak`；
+    预览图应该落在 Mod 根，而不是 Paks/~mods 这些加载目录里。
+    但目录自己带 mod.ini/.JASM_ModConfig.json/d3dx.ini 时，它就是根：
+    名字恰好叫 Content 的 Mod 不能被一路爬到上一级去。
+    """
     p = Path(dp)
-    cand = dp
-    if p.name.lower() == "paks":
-        cand = str(p.parent.parent) if p.parent.name.lower() == "content" else str(p.parent)
-    elif p.name.lower() == "content":
-        cand = str(p.parent)
+    while (p.name.lower() in UE_WRAPPER_DIRS and p.parent.name
+           and not _has_root_marker(str(p))):
+        p = p.parent
+    cand = str(p) if str(p) not in ("", ".") else dp
     if root:
         try:
             r = os.path.abspath(root)
@@ -305,45 +494,167 @@ def _mod_root_for_candidate(dp: str, root: str | None = None) -> str:
     return cand
 
 
-def _iter_missing_preview_dirs(root: str):
+def _is_drive_root(path: str) -> bool:
+    """判断是不是磁盘根（E:\\ 或 \\\\server\\share）。扫描整盘只会到处误判，直接拒绝。"""
+    p = str(path or "").strip()
+    if not p:
+        return False
+    try:
+        ap = os.path.abspath(p)
+    except (OSError, ValueError):
+        return False
+    drive, rest = os.path.splitdrive(ap)
+    return bool(drive) and rest.strip("\\/") == ""
+
+
+def _iter_missing_preview_dirs(root: str, stats: dict | None = None, should_stop=None,
+                               max_dirs: int = 30000, max_seconds: float = 15.0):
     """扫描 Mod 根目录。
 
     JASM/XXMI 的 Mod 根目录通常有 `.JASM_ModConfig.json`，其下才是
     Meshes/Textures/可选变体等内部目录；遇到根目录后不再向下把子目录
     误当成独立 Mod。也识别常见 UE/Unity/插件/3Dmigoto 文件格式。
+
+    stats 可选，用于回填扫描统计（archives 顶层未解压压缩包数、
+    mods_seen 识别到的 Mod 根目录数），供完成提示区分“都已有预览”
+    和“一个 Mod 都没找到”。
     """
     root = os.path.abspath(root)
+    stats = stats if stats is not None else {}
     seen: set[str] = set()
+    found: list[str] = []
     blocked_roots: list[str] = []
-    for dp, dns, fns in os.walk(root):
+    archive_only_keys: set[str] = set()     # 只因压缩包被判成 Mod 的目录
+    root_selected = False                   # 选择目录自己就是 Mod 根
+
+    def _onerr(e: OSError) -> None:
+        # 默认 os.walk 会把读不了的子目录直接吞掉，用户只看到“补齐 0 个”；
+        # 这里记下来，完成提示里能说清是路径过长还是没权限。
+        stats["scan_errors"] = int(stats.get("scan_errors") or 0) + 1
+        if "scan_error_sample" not in stats:
+            stats["scan_error_sample"] = f"{getattr(e, 'filename', '') or ''}: {e}"
+
+    scanned = 0
+    deadline = (time.time() + max_seconds) if max_seconds else None
+    for dp, dns, fns in os.walk(_osp(root), onerror=_onerr):
+        if should_stop is not None and should_stop():
+            # 取消要能尽快生效：目录树很大时，扫描本身就可能跑很久
+            stats["scan_stopped"] = True
+            return
+        scanned += 1
+        if (max_dirs and scanned > max_dirs) or (deadline is not None and time.time() > deadline):
+            # 选到整盘/游戏目录时，别无限扫下去；已经找到的候选仍然要处理
+            stats["scan_truncated"] = True
+            break
+        if dp.startswith("\\\\?\\"):
+            dp = dp[4:]
         absdp = os.path.normcase(os.path.abspath(dp))
         if any(absdp == b or absdp.startswith(b + os.sep) for b in blocked_roots):
             dns[:] = []
             continue
         rel = os.path.relpath(dp, root)
         depth = 0 if rel == "." else len(rel.split(os.sep))
-        if depth > 6:
+        if depth > 8:
             dns[:] = []
+            # 太深的目录不再往下找，但要记一笔：否则用户只看到“补齐 0 个”，
+            # 根本不知道是层级太深还是目录里没 Mod。
+            stats["too_deep"] = int(stats.get("too_deep") or 0) + 1
             continue
-        dns[:] = [d for d in dns if not d.startswith((".", "$"))]
+        dns[:] = sorted((d for d in dns if not d.startswith((".", "$"))), key=str.lower)
+        if depth == 1 and os.path.basename(dp).lower() == "~mods":
+            # 选择目录下的 ~mods 是“共享加载目录”，不是某个 Mod 的根；
+            # 否则 _mod_root_for_candidate 会一路爬到选择目录，把整个目录当成一个
+            # Mod 剪掉，子 Mod 一个都扫不到。继续往下扫即可。
+            continue
         low = [f.lower() for f in fns if f.lower() not in ("desktop.ini", "thumbs.db")]
-        is_jasm_root = ".jasm_modconfig.json" in low
-        has_strong = any(f.endswith(STRONG_MOD_EXTS) for f in low)
+        # 3Dmigoto/XXMI 的 Mod 根靠 d3dx.ini 认定：贴图和 hlsl 都在子目录里，
+        # 只看扩展名会把根误判到 Mod\Textures 上，预览图就落错地方了。
+        is_root_marker = ".jasm_modconfig.json" in low or "d3dx.ini" in low
+        has_solid = any(f.endswith(SOLID_MOD_EXTS) for f in low)
+        has_archive = any(f.endswith(ARCHIVE_EXTS) for f in low)
         has_weak = any(f.endswith(WEAK_MOD_EXTS) for f in low)
         weak_ok = has_weak and (
             any(f.endswith(".ini") for f in low)
             or (any(f.endswith(".hlsl") for f in low) and any(f.endswith(".buf") for f in low))
             or sum(1 for f in low if f.endswith(".dds")) >= 2
         )
-        has_mod = ("mod.ini" in low or "mod.json" in low or has_strong or weak_ok)
-        if is_jasm_root or has_mod:
+        # .dll/.asi/.lua 单凭自己不算 Mod：普通程序目录里到处都是（整盘扫会误判几十个）。
+        # 只有和 mod.ini/mod.json/enabled.txt/main.lua/pak 之类同时出现才认。
+        code_ok = any(f.endswith(CODE_MOD_EXTS) for f in low) and (
+            "enabled.txt" in low or "main.lua" in low or "mod.ini" in low
+            or "mod.json" in low or is_root_marker or has_solid)
+        if depth == 0:
+            # 选择目录一般只是“装 Mod 的文件夹”：里面躺着几个没解压的压缩包
+            # 不能把整个目录当成一个 Mod，否则会把所有子 Mod 一起剪掉。
+            if has_archive:
+                stats["archives"] = stats.get("archives", 0) + sum(
+                    1 for f in low if f.endswith(ARCHIVE_EXTS))
+            has_mod = (is_root_marker or "mod.ini" in low or "mod.json" in low
+                       or has_solid or code_ok or weak_ok)
+        else:
+            has_mod = (is_root_marker or "mod.ini" in low or "mod.json" in low
+                       or has_solid or code_ok or has_archive or weak_ok)
+        if has_mod:
             cand = _mod_root_for_candidate(dp, root)
-            blocked_roots.append(os.path.normcase(os.path.abspath(cand)))
-            if cand not in seen and not _has_preview_file(cand) and not _ancestor_has_preview(cand, root):
-                seen.add(cand)
-                yield cand
-            dns[:] = []                     # Mod 内部目录不是独立 Mod
+            stats["mods_seen"] = stats.get("mods_seen", 0) + 1
+            key = os.path.normcase(os.path.abspath(cand))
+            at_root = key == os.path.normcase(os.path.abspath(root))
+            # 只靠压缩包认出来的目录是弱证据：里面可能还装着真正的 Mod，
+            # 不能像真 Mod 根那样把子树剪掉。
+            archive_only = bool(has_archive) and not (
+                is_root_marker or "mod.ini" in low or "mod.json" in low
+                or has_solid or code_ok or weak_ok)
+            if depth == 0:
+                # 用户直接选中的就是一个 Mod（JASM/3dmigoto/pak）：它是权威根，
+                # 内部 Textures/Content 不该再被当成独立 Mod。
+                root_selected = True
+            if archive_only and depth > 0:
+                archive_only_keys.add(key)
+            if depth == 0 or (not at_root and not archive_only):
+                blocked_roots.append(key)
+            if key not in seen:
+                seen.add(key)
+                found.append(cand)
+            if depth == 0 or (not at_root and not archive_only):
+                dns[:] = []                 # Mod 内部目录不是独立 Mod
+            # 只有“从子目录一路爬回选择目录”的候选才不剪枝：选择目录里可能还
+            # 装着别的 Mod，等全部扫完再按“里面有没有别的 Mod”决定去留。
             continue
+    rk = os.path.normcase(os.path.abspath(root))
+    if archive_only_keys:
+        # 压缩包目录里还扫到了别的 Mod → 它只是“装压缩包的文件夹”，让位给真 Mod
+        def _has_child(k: str) -> bool:
+            return any(os.path.normcase(os.path.abspath(c)) != k
+                       and os.path.normcase(os.path.abspath(c)).startswith(k + os.sep)
+                       for c in found)
+        drop = {k for k in archive_only_keys if _has_child(k)}
+        if drop:
+            found = [c for c in found if os.path.normcase(os.path.abspath(c)) not in drop]
+    if not root_selected:
+        others = [c for c in found if os.path.normcase(os.path.abspath(c)) != rk]
+        if others:
+            # 选择目录只是个容器：它自己那条候选要丢掉，否则会把所有子 Mod 挤掉
+            found = others
+    deduped = _drop_nested_mod_dirs(found, root)
+    stats["mods_found"] = len(deduped)
+    for cand in deduped:
+        if not _has_preview_file(cand) and not _ancestor_has_preview(cand, root):
+            yield cand
+
+
+def _drop_nested_mod_dirs(cands: list[str], root: str) -> list[str]:
+    """同一 Mod 可能从多个子目录被识别（如 Textures 与 Content/Paks）。
+
+    只保留最上层的根目录，避免同一个 Mod 被补两张预览图；结果与遍历顺序无关。
+    """
+    keep: list[tuple[str, str]] = []
+    for c in cands:
+        nc = os.path.normcase(os.path.abspath(c))
+        if any(nc == k or nc.startswith(k + os.sep) for k, _ in keep):
+            continue                        # 已有更上层的 Mod 根
+        keep = [(k, p) for k, p in keep if not k.startswith(nc + os.sep)]
+        keep.append((nc, c))
+    return [p for _, p in keep]
 
 
 def _write_preview_file(d: str, data: bytes, mime: str) -> str:
@@ -354,21 +665,23 @@ def _write_preview_file(d: str, data: bytes, mime: str) -> str:
     """
     if _has_preview_file(d):
         return "skip"
+    dd = _osp(d)
     # 0 字节/HTML 的“preview.*”不是有效图片：改名留档，避免阻塞补图
     try:
-        for name in os.listdir(d):
+        for name in os.listdir(dd):
             low = name.lower()
-            if low.startswith("preview.") and low.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
-                src = os.path.join(d, name)
+            if low.startswith("preview.") and low.endswith((".png", ".jpg", ".jpeg", ".jfif", ".webp", ".gif", ".bmp", ".avif")):
+                src = os.path.join(dd, name)
                 try:
                     os.replace(src, src + ".invalid")
                 except OSError:
                     pass
     except OSError:
         pass
-    ext = {"image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}.get(mime, ".jpg")
-    target = Path(d, "preview" + ext)
-    fd, tmp_name = tempfile.mkstemp(dir=str(d), prefix=".preview-", suffix=".part")
+    ext = {"image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
+           "image/bmp": ".bmp", "image/avif": ".avif"}.get(mime, ".jpg")
+    target = Path(dd, "preview" + ext)
+    fd, tmp_name = tempfile.mkstemp(dir=dd, prefix=".preview-", suffix=".part")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as f:
@@ -399,14 +712,74 @@ def _write_preview_file(d: str, data: bytes, mime: str) -> str:
             pass
 
 
+def _preferred_game(dirs: list, name_games: dict) -> str:
+    """按“名字只属于一个游戏”的文件夹投票，返回有明确多数的游戏；没有就返回空串。
+
+    自动匹配不再选游戏，同名 Mod 跨游戏时会产生并列；只有同一批目录里
+    至少两个文件夹稳定指向同一游戏、且明显多于其它游戏时才拿来消歧。
+    """
+    votes: dict[str, int] = {}
+    for d in dirs:
+        games = name_games.get(_norm_name(os.path.basename(d)))
+        if games and len(games) == 1:
+            g = next(iter(games))
+            votes[g] = votes.get(g, 0) + 1
+    if not votes:
+        return ""
+    top_g, top_n = max(votes.items(), key=lambda kv: kv[1])
+    second = max((n for g, n in votes.items() if g != top_g), default=0)
+    if top_n >= 2 and top_n > second:
+        return top_g
+    return ""
+
+
+def _handle_fixprev_start(ctx, folder) -> tuple[int, dict]:
+    """补预览接口的启动逻辑，返回 (状态码, 响应体)。
+
+    先确认能启动成功再记 prev_folder：任务正忙/正在取消时被 409 顶回来的请求，
+    不能把用户已经保存的 Mod 目录改掉（否则设置里会指向一个没跑过的目录）。
+    """
+    folder = str(folder or "").strip()
+    if not folder or not os.path.isdir(folder):
+        return 400, {"error": "请选择有效的 Mod 文件夹"}
+    if _is_drive_root(folder):
+        return 400, {"error": "不要直接选整个磁盘：请选具体的 Mod 文件夹（例如 E:\\mod存放）"}
+    if not _start_fix_previews(ctx, folder, "auto"):
+        snap = _fixprev_snapshot()
+        why = ("正在取消上一个补预览图任务，请稍候再试" if snap.get("cancelled")
+               else "补预览图任务正在运行")
+        return 409, {"error": why, **snap}
+    try:
+        ctx.store.set_meta("prev_folder", folder[:1000])
+        ctx.store.set_meta("prev_game", "auto")
+    except Exception:  # noqa: BLE001  记设置失败不该影响已经起来的任务
+        pass
+    return 202, {"started": True, **_fixprev_snapshot()}
+
+
+def _cancel_fix_previews() -> bool:
+    """请求取消当前任务；worker 会在下一个目录前停下，并写回“已取消”状态。
+
+    取消后 `cancelled` 保持 True 直到 worker 收尾，期间不允许启动新任务，
+    否则旧 worker 的收尾会覆盖新任务的计数。
+    """
+    with FIXPREV_LOCK:
+        if not FIXPREV_STATE.get("running"):
+            return False
+        FIXPREV_STATE.update({"running": False, "cancelled": True, "message": "正在取消…"})
+        return True
+
+
 def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
     game = game if game in GAME_IDS else "auto"
     with FIXPREV_LOCK:
-        if FIXPREV_STATE.get("running"):
+        if FIXPREV_STATE.get("running") or FIXPREV_STATE.get("cancelled"):
             return False
         FIXPREV_STATE.update({
-            "running": True, "folder": folder, "game": game, "total": 0, "done": 0,
-            "fixed": 0, "errors": 0, "skipped": 0, "unmatched": [], "message": "准备中…",
+            "running": True, "cancelled": False, "folder": folder, "game": game,
+            "total": 0, "done": 0,
+            "fixed": 0, "errors": 0, "skipped": 0, "unmatched": [], "failed": [],
+            "message": "准备中…",
             "started_at": int(time.time()), "finished_at": 0,
         })
 
@@ -414,84 +787,198 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
         try:
             if game in GAME_IDS:
                 rows = ctx.store._conn().execute(
-                    "SELECT id,name,thumb FROM mods WHERE game=? AND thumb IS NOT NULL AND thumb!='' ",
+                    "SELECT id,name,thumb,game FROM mods "
+                    "WHERE game=? AND thumb IS NOT NULL AND thumb!='' ",
                     (game,)).fetchall()
             else:
                 rows = ctx.store._conn().execute(
-                    "SELECT id,name,thumb FROM mods WHERE thumb IS NOT NULL AND thumb!='' ").fetchall()
+                    "SELECT id,name,thumb,game FROM mods "
+                    "WHERE thumb IS NOT NULL AND thumb!='' ").fetchall()
             mods = []
+            name_games: dict[str, set] = {}
             for row in rows:
                 mid, name, thumb = int(row[0]), str(row[1] or ""), str(row[2] or "")
-                if thumb:
-                    mods.append((mid, name, thumb, _norm_name(name)))
-            dirs = list(_iter_missing_preview_dirs(folder))
+                if not thumb:
+                    continue
+                nname = _norm_name(name)
+                g = str(row[3] or "") if len(row) > 3 else ""
+                mods.append((mid, name, thumb, nname, g, _anagram_key(nname)))
+                if nname:
+                    name_games.setdefault(nname, set()).add(g)
+            stats: dict = {}
+            dirs = list(_iter_missing_preview_dirs(
+                folder, stats, lambda: not FIXPREV_STATE.get("running")))
             _fixprev_set(total=len(dirs), message=f"找到 {len(dirs)} 个待补目录")
             fixed = errors = skipped = done = 0
             unmatched = []
+            failed = []
             min_score = 700
+            # 自动匹配时同名 Mod 可能横跨多个游戏而并列；用本目录里“名字唯一归属某游戏”
+            # 的文件夹投票，形成明确多数时用作消歧依据（没有明确多数就仍算未匹配）。
+            prefer = _preferred_game(dirs, name_games)
+            guessed = 0
+            jobs: list[tuple[int, str, list, bool]] = []
             for idx, d in enumerate(dirs, 1):
                 if not FIXPREV_STATE.get("running"):
                     break
                 if _has_preview_file(d) or _ancestor_has_preview(d, folder):
                     skipped += 1
                     done = idx
-                    _fixprev_set(done=done, skipped=skipped, message=f"处理中 {idx}/{len(dirs)}…")
+                    _fixprev_set(done=done, skipped=skipped, message=f"匹配 {idx}/{len(dirs)}…")
                     continue
                 base = _norm_name(os.path.basename(d))
                 parent = _norm_name(os.path.basename(os.path.dirname(d)))
                 scored = []
                 parent_scored = []
-                for mid, name, thumb, nname in mods:
-                    base_score = _name_match_score(base, nname)
-                    parent_score = _name_match_score(parent, nname)
+                # 父目录名只接受“强信号”消歧：容器常叫 mods / outfits / skins 这类泛词，
+                # 它们和某些 Mod 名能凑出 800 分左右的包含关系（mods→modsign、
+                # outfits→zeromrpgoutfits），拿它配图就会把图写错。
+                parent_ok = len(parent) >= 8
+                base_key = _anagram_key(base)
+                parent_key = _anagram_key(parent)
+                for mid, name, thumb, nname, g, nkey in mods:
+                    base_score = _name_match_score(base, nname, base_key, nkey)
                     if base_score >= min_score:
-                        scored.append((base_score, mid, name, thumb))
-                    if parent_score >= min_score:
-                        parent_scored.append((parent_score, mid, name, thumb))
+                        scored.append((base_score, mid, name, thumb, g))
+                    if parent_ok:
+                        parent_score = _name_match_score(parent, nname, parent_key, nkey)
+                        if parent_score >= 900:
+                            parent_scored.append((parent_score, mid, name, thumb, g))
 
                 best = _pick_preview_match(scored, parent_scored)
+                used_prefer = False
+                if not best and prefer:
+                    best = _pick_preview_match(
+                        [x for x in scored if x[4] == prefer],
+                        [x for x in parent_scored if x[4] == prefer])
+                    used_prefer = bool(best)
                 # 必须唯一高置信：并列或与第二名太接近时列为未匹配，绝不静默写错图
                 if not best:
                     unmatched.append(d)
                     done = idx
-                    _fixprev_set(done=done, unmatched=unmatched, message=f"处理中 {idx}/{len(dirs)}…")
+                    _fixprev_set(done=done, unmatched=unmatched, message=f"匹配 {idx}/{len(dirs)}…")
                     continue
-                _, mid, name, thumb = best
-                # 预览优先用 530 档（通常几十 KB，几秒可下）；失败再回退原图。
+                _, mid, name, thumb, _g = best
+                # 预览优先用 530 档（通常几十 KB）；失败再回退原图。
                 urls = []
                 for u in (size_url(thumb, 530), size_url(thumb, "orig")):
                     if u and u not in urls:
                         urls.append(u)
-                data = None
                 if ctx.thumbs and urls:
-                    try:
-                        data = ctx.thumbs.fetch_bytes(urls, timeout=30.0, attempts=2)
-                    except Exception:  # noqa: BLE001
-                        data = None
-                if not data:
+                    jobs.append((idx, d, urls, used_prefer))
+                else:
                     errors += 1
+                    failed.append(d)
                     done = idx
-                    _fixprev_set(done=done, errors=errors,
-                                 message=f"处理中 {idx}/{len(dirs)}（失败 {errors}）…")
-                    continue
-                mime = image_mime(data) or "image/jpeg"
-                try:
-                    result = _write_preview_file(d, data, mime)
-                    if result == "ok":
-                        fixed += 1
-                    else:
-                        skipped += 1
-                except OSError:
-                    errors += 1
-                done = idx
-                _fixprev_set(done=done, fixed=fixed, errors=errors, skipped=skipped,
-                             message=f"处理中 {idx}/{len(dirs)}…")
-            _fixprev_set(running=False, done=done, fixed=fixed, errors=errors, skipped=skipped,
-                         unmatched=unmatched, finished_at=int(time.time()),
-                         message=(f"完成：补齐 {fixed} 个，跳过 {skipped} 个，"
-                                  f"失败 {errors} 个，未匹配 {len(unmatched)} 个"))
+            # 下载是真正的瓶颈（图床单张 2~5 秒），用有限并发跑；
+            # 取消后不再提交新任务，已发出的最多等它们跑完。
+            if jobs:
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                def _fetch(urls):
+                    try:
+                        return ctx.thumbs.fetch_bytes(urls, timeout=30.0, attempts=2)
+                    except Exception:  # noqa: BLE001
+                        return None
+
+                finished_jobs = 0
+                workers = max(1, min(4, len(jobs)))
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    inflight: dict = {}
+                    pending = iter(jobs)
+
+                    def _submit_next() -> bool:
+                        for job in pending:
+                            if not FIXPREV_STATE.get("running"):
+                                return False
+                            jidx, jd, jurls, jpref = job
+                            inflight[ex.submit(_fetch, jurls)] = (jidx, jd, jpref)
+                            return True
+                        return False
+
+                    for _ in range(workers):
+                        if not _submit_next():
+                            break
+                    while inflight:
+                        fut = next(as_completed(list(inflight)))
+                        _jidx, jd, jpref = inflight.pop(fut)
+                        try:
+                            data = fut.result()
+                        except Exception:  # noqa: BLE001
+                            data = None
+                        mime = image_mime(data) if data else ""
+                        if not data or not mime:
+                            # 抓到 HTML/JSON 错误页时不能落成 preview.jpg
+                            errors += 1
+                            failed.append(jd)
+                        else:
+                            try:
+                                if _write_preview_file(jd, data, mime) == "ok":
+                                    fixed += 1
+                                    # 只有真的写成了才算“按同目录游戏倾向判断”的成果
+                                    if jpref:
+                                        guessed += 1
+                                else:
+                                    skipped += 1
+                            except OSError:
+                                errors += 1
+                                failed.append(jd)
+                        finished_jobs += 1
+                        _fixprev_set(done=skipped + len(unmatched) + fixed + errors,
+                                     fixed=fixed, errors=errors, skipped=skipped,
+                                     unmatched=unmatched, failed=failed,
+                                     message=f"下载预览图 {finished_jobs}/{len(jobs)}…")
+                        _submit_next()
+            done = skipped + len(unmatched) + fixed + errors
+            _fixprev_set(done=done, fixed=fixed, errors=errors, skipped=skipped,
+                         unmatched=unmatched, failed=failed)
+            cancelled = bool(FIXPREV_STATE.get("cancelled"))
+            mods_found = int(stats.get("mods_found") or 0)
+            have = max(0, mods_found - len(dirs))      # 扫描到但已有预览，不再重复补
+            left = max(0, len(dirs) - done)
+            if cancelled:
+                if left:
+                    finished = (f"已取消：补齐 {fixed} 个，跳过 {skipped} 个，失败 {errors} 个，"
+                                f"未匹配 {len(unmatched)} 个（剩余 {left} 个未处理）")
+                else:
+                    finished = (f"已取消：补齐 {fixed} 个，跳过 {skipped} 个，失败 {errors} 个，"
+                                f"未匹配 {len(unmatched)} 个")
+                if stats.get("scan_stopped"):
+                    finished += "（目录还没扫完就停了，没扫到的 Mod 下次再补）"
+            else:
+                finished = (f"完成：补齐 {fixed} 个，跳过 {skipped} 个，"
+                            f"失败 {errors} 个，未匹配 {len(unmatched)} 个")
+                extra = []
+                if have:
+                    extra.append(f"另有 {have} 个已有预览")
+                if guessed:
+                    extra.append(f"其中 {guessed} 个按同目录游戏倾向判断")
+                if extra:
+                    finished += "（" + "；".join(extra) + "）"
+                if not dirs and mods_found:
+                    finished = f"完成：{mods_found} 个 Mod 都已有预览图，无需补齐"
+                elif not dirs and not mods_found and stats.get("archives"):
+                    finished = (f"没有找到 Mod 文件夹（发现 {stats['archives']} 个未解压压缩包，"
+                                f"解压出 Mod 文件夹后再点一次）")
+                elif not dirs and not mods_found and not stats.get("scan_errors") \
+                        and not stats.get("too_deep"):
+                    finished = ("没有找到 Mod 文件夹（这个目录里没有 mod.ini、"
+                                ".JASM_ModConfig.json、d3dx.ini 或 pak 之类的 Mod 文件）")
+                if stats.get("archives") and (dirs or mods_found):
+                    finished += f"；另有 {stats['archives']} 个未解压压缩包没有处理"
+                scan_err = int(stats.get("scan_errors") or 0)
+                if scan_err:
+                    finished += f"；另有 {scan_err} 个目录读不了（路径过长或没有权限）"
+                too_deep = int(stats.get("too_deep") or 0)
+                if too_deep:
+                    finished += f"；另有 {too_deep} 个目录层级超过 8 层，没有继续往下找"
+                if stats.get("scan_truncated"):
+                    finished += "；目录太多，只扫了一部分就停了（建议选更具体的 Mod 文件夹）"
+            _fixprev_set(running=False, cancelled=False, done=done, fixed=fixed, errors=errors,
+                         skipped=skipped, unmatched=unmatched, failed=failed,
+                         finished_at=int(time.time()), message=finished)
         except Exception as e:  # noqa: BLE001
-            _fixprev_set(running=False, finished_at=int(time.time()),
+            _fixprev_set(running=False, cancelled=False, finished_at=int(time.time()),
                          message=f"失败：{e}")
 
     threading.Thread(target=work, daemon=True).start()
@@ -939,6 +1426,22 @@ def build_json(rows: list[dict]) -> bytes:
     }, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def _prune_exports(d: Path, keep: int = 20) -> None:
+    """导出目录只保留最近的 keep 个文件：每次导出都写一份带时间戳的文件，不清理会一直涨。"""
+    try:
+        files = [p for p in d.iterdir() if p.is_file()]
+        if len(files) <= keep:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in files[keep:]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
 def build_txt(rows: list[dict]) -> bytes:
     lines = [fl["url"] for r in rows for fl in (r.get("files") or []) if fl.get("url")]
     return ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
@@ -1087,7 +1590,7 @@ def make_handler(ctx: AppContext):
         def _text(self, s: str, mime: str = "text/plain; charset=utf-8", code: int = 200):
             self._bytes(s.encode("utf-8"), mime, code)
 
-        ALLOWED_OPEN_DOMAINS = ("nexusmods.com", "nexus-cdn.com", "gamebanana.com", "modulus.top", "pan.baidu.com", "pan.quark.cn", "r2.dev")
+        ALLOWED_OPEN_DOMAINS = ("nexusmods.com", "nexus-cdn.com", "gamebanana.com", "modulus.top", "pan.baidu.com", "pan.quark.cn", "mypikpak.com", "pikpak.com", "r2.dev")
         _IDM_PATHS = (
             r"C:\Program Files (x86)\Internet Download Manager\IDMan.exe",
             r"C:\Program Files\Internet Download Manager\IDMan.exe",
@@ -1234,7 +1737,10 @@ def make_handler(ctx: AppContext):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n <= 0:
                     return {}
-                return json.loads(self.rfile.read(n).decode("utf-8"))
+                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                # 合法 JSON 但不是对象（如 [1,2] / "str" / null）：各处理器都按 dict 用，
+                # 这里直接当成空对象，免得后面 .get 抛 AttributeError 变成 500。
+                return data if isinstance(data, dict) else {}
             except Exception:  # noqa: BLE001
                 return {}
 
@@ -1495,8 +2001,8 @@ def make_handler(ctx: AppContext):
                 if path == "/api/downloads/resume":
                     return self._json({"ok": ctx.downloads.resume(str(body.get("id") or ""))})
                 if path == "/api/pick_folder":
-                    """原生文件夹选择：借用系统 Python 3.14（自带 tkinter）弹对话框。"""
-                    import subprocess
+                    """原生文件夹选择：优先借用系统 Python 3.14（自带 tkinter），
+                    没有系统 Python（大多数机器）时用 PowerShell + Shell.Application 兜底。"""
                     helper = Path(ctx.store.path).parent.parent / "scripts" / "pick_folder_helper.py"
                     if not helper.is_file():       # 打包运行时：从解包目录取
                         mep = getattr(sys, "_MEIPASS", "")
@@ -1504,22 +2010,25 @@ def make_handler(ctx: AppContext):
                             helper = Path(mep) / "scripts" / "pick_folder_helper.py"
                     py314 = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WindowsApps" / "python.exe"
                     init = urllib.parse.unquote(str((body or {}).get("init") or "").strip())
-                    if not helper.is_file() or not py314.is_file():
+                    if helper.is_file() and py314.is_file():
+                        try:
+                            r = subprocess.run([str(py314), str(helper), init],
+                                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                               timeout=900,
+                                               creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
+                            pth = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else ""
+                            if pth: pth = os.path.normpath(pth)
+                            if pth and os.path.isdir(pth):
+                                return self._json({"path": pth})
+                            return self._json({"path": ""})       # 用户取消
+                        except subprocess.TimeoutExpired:
+                            return self._json({"path": "", "error": "选择超时"}, 500)
+                        except Exception:  # noqa: BLE001  助手不可用 → 继续走 PowerShell 兜底
+                            pass
+                    pth = _pick_folder_powershell(init)
+                    if pth is None:
                         return self._json({"unsupported": True})
-                    try:
-                        r = subprocess.run([str(py314), str(helper), init],
-                                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                           timeout=600,
-                                           creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0)
-                        pth = (r.stdout or "").strip().splitlines()[-1] if (r.stdout or "").strip() else ""
-                        if pth: pth = os.path.normpath(pth)
-                        if pth and os.path.isdir(pth):
-                            return self._json({"path": pth})
-                        return self._json({"path": ""})       # 用户取消
-                    except subprocess.TimeoutExpired:
-                        return self._json({"path": "", "error": "选择超时"}, 500)
-                    except Exception:  # noqa: BLE001  助手不可用 → 前端走浏览器选择兜底
-                        return self._json({"unsupported": True})
+                    return self._json({"path": pth})
                 if path == "/api/resolve_folder":
                     return self._resolve_folder(body)
                 if path == "/api/update/downloaded":
@@ -1733,7 +2242,7 @@ def make_handler(ctx: AppContext):
                         ctx.store.set_meta("download_dir", v)
                     pf = body.get("prev_folder")
                     if pf is not None:
-                        ctx.store.set_meta("prev_folder", str(pf).strip()[:300])
+                        ctx.store.set_meta("prev_folder", str(pf).strip()[:1000])
                     pg = body.get("prev_game")
                     if pg is not None and str(pg) in GAME_IDS:
                         ctx.store.set_meta("prev_game", str(pg))
@@ -1762,14 +2271,11 @@ def make_handler(ctx: AppContext):
                         "dl_rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024,
                     })
                 if path == "/api/fix_previews":
-                    folder = str((body or {}).get("folder") or "").strip()
-                    if not folder or not os.path.isdir(folder):
-                        return self._json({"error": "请选择有效的 Mod 文件夹"}, 400)
-                    ctx.store.set_meta("prev_folder", folder[:300])
-                    ctx.store.set_meta("prev_game", "auto")
-                    if not _start_fix_previews(ctx, folder, "auto"):
-                        return self._json({"error": "补预览图任务正在运行", **_fixprev_snapshot()}, 409)
-                    return self._json({"started": True, **_fixprev_snapshot()}, 202)
+                    code, payload = _handle_fixprev_start(ctx, (body or {}).get("folder"))
+                    return self._json(payload, code)
+                if path == "/api/fix_previews/cancel":
+                    ok = _cancel_fix_previews()
+                    return self._json({"ok": ok, **_fixprev_snapshot()}, 200 if ok else 409)
                 if path.startswith("/api/nexus/"):
                     return self._nexus_post(path, body)
                 if path.startswith("/api/modulus/"):
@@ -1862,6 +2368,7 @@ def make_handler(ctx: AppContext):
             try:
                 ctx.exports_dir.mkdir(parents=True, exist_ok=True)
                 (ctx.exports_dir / name).write_bytes(content)
+                _prune_exports(ctx.exports_dir)
             except OSError:
                 pass
             self._bytes(content, mime, filename=name)
@@ -1984,6 +2491,7 @@ def make_handler(ctx: AppContext):
             try:
                 ctx.exports_dir.mkdir(parents=True, exist_ok=True)
                 (ctx.exports_dir / name).write_bytes(content)
+                _prune_exports(ctx.exports_dir)
             except OSError:
                 pass
             self._bytes(content, mime, filename=name)
@@ -2005,6 +2513,19 @@ def make_handler(ctx: AppContext):
             if path == "/api/modulus/stats":
                 _mg = self._g(qs, "game", "wuwa") or "wuwa"
                 return self._json(ctx.store.modulus_stats(_mg))
+            if path.startswith("/api/modulus/links/"):
+                raw_id = path[len("/api/modulus/links/"):].strip("/")
+                try:
+                    mid = int(raw_id)
+                except (TypeError, ValueError):
+                    return self._json({"ok": False, "error": "非法 mod id"}, 400)
+                if mid <= 0:
+                    return self._json({"ok": False, "error": "非法 mod id"}, 400)
+                try:
+                    links = modulus_fetch_netdisk(mid)
+                except Exception as e:  # noqa: BLE001
+                    return self._json({"ok": False, "error": str(e)[:160]}, 502)
+                return self._json({"ok": True, **links})
             if path == "/api/modulus/mods":
                 try: page = int(self._g(qs, "page", "1") or 1)
                 except (TypeError, ValueError): page = 1
@@ -2157,19 +2678,14 @@ def make_handler(ctx: AppContext):
                         pass
             return hits
 
+
         def _resolve_folder(self, body: dict):
             """按文件夹名解析绝对路径：JASM/已知基目录优先，再扫描盘根（深度≤3，限量）。"""
             name = str((body or {}).get("name") or "").strip().strip("\\/")
             if not name:
                 return self._json({"matches": []})
             name_l = name.lower()
-            picked_s = set()                   # 用户选中的文件指纹 (相对路径, 大小)
-            try:
-                for f in ((body or {}).get("files") or [])[:150]:
-                    picked_s.add((str(f.get("p") or "").replace("/", "\\").lower(),
-                                  int(f.get("s") or 0)))
-            except Exception:  # noqa: BLE001
-                picked_s = set()
+            picked_s = _folder_fingerprints((body or {}).get("files") or [])
             bases = []
             try:
                 bases += [h["mods_dir"] for h in self._detect_jasm_dirs()]
@@ -2191,8 +2707,16 @@ def make_handler(ctx: AppContext):
                     _push(str(bp))
                     try:
                         for ch in bp.iterdir():
-                            if ch.is_dir():
-                                _push(str(ch))
+                            if not ch.is_dir():
+                                continue
+                            _push(str(ch))
+                            # 再看一层：常见布局是 <盘根>\mod存放\<Mod 名>
+                            try:
+                                for g in ch.iterdir():
+                                    if g.is_dir():
+                                        _push(str(g))
+                            except OSError:
+                                pass
                     except OSError:
                         pass
             if len(out) < 2 or picked_s:       # 唯一命中且无指纹时才跳过扫描；否则全根扫
@@ -2202,44 +2726,17 @@ def make_handler(ctx: AppContext):
                 prof = Path(os.environ.get("USERPROFILE") or str(Path.home()))
                 roots = [str(prof / "Desktop"), str(prof / "Downloads"),
                          str(prof / "Documents"), "E:\\", "D:\\", str(prof)]
+                deadline = time.time() + 6.0        # 兜底定位最多占 6 秒，别把界面挂死
                 for root in roots:
-                    rp = Path(root)
-                    if not rp.is_dir():
+                    if not Path(root).is_dir():
                         continue
-                    cnt = 0
-                    for dirpath, dirnames, _ in os.walk(rp):
-                        cnt += 1
-                        rel = dirpath[len(root):]
-                        if cnt > 8000 or len(rel.split(os.sep)) > 5:
-                            dirnames[:] = []
-                            continue
-                        dirnames[:] = [x for x in dirnames
-                                       if not x.startswith(("$", ".")) and x.lower() not in skip]
-                        if os.path.basename(dirpath).lower() == name_l:
-                            _push(dirpath)
-
-            def _score(dd: str) -> int:
-                """指纹评分：候选目录里能对上 (相对路径, 大小) 的文件数。"""
-                if not picked_s:
-                    return 0
-                sc, cnt = 0, 0
-                for dp, _dns, fns in os.walk(dd):
-                    cnt += 1
-                    if cnt > 4000:
+                    for dirpath in _walk_find_dir(root, name_l, skip, 8000, deadline):
+                        _push(dirpath)
+                    if time.time() > deadline:
                         break
-                    for fn in fns:
-                        full = os.path.join(dp, fn)
-                        try:
-                            sz = os.path.getsize(full)
-                        except OSError:
-                            continue
-                        rel = os.path.relpath(full, dd).lower()
-                        if (rel, sz) in picked_s:
-                            sc += 1
-                return sc
 
             if len(out) > 1 and picked_s:
-                out.sort(key=_score, reverse=True)
+                out.sort(key=lambda d: _score_folder(d, picked_s), reverse=True)
             return self._json({"matches": out[:6]})
 
         def _gb_detail(self, path: str):
@@ -2504,6 +3001,7 @@ def make_handler(ctx: AppContext):
             try:
                 ctx.exports_dir.mkdir(parents=True, exist_ok=True)
                 (ctx.exports_dir / name).write_bytes(content)
+                _prune_exports(ctx.exports_dir)
             except OSError:
                 pass
             self._bytes(content, mime, filename=name)

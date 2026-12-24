@@ -16,6 +16,7 @@ import random
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 
@@ -203,12 +204,14 @@ class NexusClient:
                     raise NexusError(f"资源不存在（404）：{url}") from e
                 if e.code in (429, 500, 502, 503, 504):
                     last_err = e
-                    time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
+                    if attempt < self.max_retries:
+                        time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
                     continue
                 raise NexusError(f"HTTP {e.code}：{body or url}") from e
             except Exception as e:  # noqa: BLE001
                 last_err = e
-                time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
+                if attempt < self.max_retries:
+                    time.sleep(min(30.0, 3 * (2 ** attempt)) + random.random())
         raise NexusError(f"请求失败（已重试 {self.max_retries} 次）：{last_err}")
 
     def _gql(self, query: str, variables: dict) -> dict:
