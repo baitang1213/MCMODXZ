@@ -287,11 +287,12 @@ class ThumbCache:
             self._bad_until[url] = time.time() + seconds
 
     def _fetch_candidates(self, candidates, conns: dict, timeout: float,
-                          deadline: float | None = None, attempts: int = 3) -> bytes | None:
+                          deadline: float | None = None, attempts: int = 3,
+                          force: bool = False) -> bytes | None:
         for url in candidates or []:
             if not _valid_image_url(url):
                 continue
-            if self._is_bad(url):
+            if not force and self._is_bad(url):
                 continue
             data = self._fetch(url, conns, timeout, deadline, attempts=attempts)
             if data:
@@ -302,10 +303,11 @@ class ThumbCache:
         return None
 
     def fetch_now(self, mod_id, cache_key: str, candidates, timeout: float = 5.0,
-                  attempts: int = 1) -> bytes | None:
+                  attempts: int = 1, force: bool = False) -> bytes | None:
         """同步尝试候选图片（用于首次显示回退），成功后写入同一稳定缓存键。
 
         按缓存键 single-flight：后台预热与前台请求不会同时抓同一张图。
+        force=True 供前端一次受限重试使用，可绕过负缓存尝试已失败的候选。
         """
         p = self.path_for(mod_id, cache_key, cache_key)
         try:
@@ -323,7 +325,8 @@ class ThumbCache:
             except OSError:
                 pass
             deadline = time.time() + max(1.0, float(timeout) * max(1, len(candidates or [])))
-            data = self._fetch_candidates(candidates, {}, timeout, deadline, attempts=attempts)
+            data = self._fetch_candidates(candidates, {}, timeout, deadline,
+                                          attempts=attempts, force=force)
             if not data:
                 return None
             try:

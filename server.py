@@ -65,7 +65,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.6"
+APP_VERSION = "1.53.7"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -1500,6 +1500,8 @@ def make_handler(ctx: AppContext):
                 _mg = (qs or {}).get("game", ["wuwa"])[0] or "wuwa"
                 mid_i = int(mid)
                 rendition = "orig" if size == "orig" else "preview"
+                _retry = str((qs or {}).get("r", [""])[0] or "").strip()
+                force_retry = _retry.isdigit() and int(_retry) > 0
                 info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                 orig_first = (rendition == "orig")
 
@@ -1516,14 +1518,16 @@ def make_handler(ctx: AppContext):
                 cands = _cands(info)
                 data = ctx.thumbs.get_by_key(mid_i, cache_key) if ctx.thumbs else None
                 if not data and ctx.thumbs and cands:
-                    data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0)
+                    data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0,
+                                                force=force_retry)
                 if not data and not info.get("orig"):
                     orig = _resolve_modulus_image_orig(ctx, mid_i, _mg)
                     if orig:
                         info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                         cands = _cands(info)
                         if ctx.thumbs and cands:
-                            data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0)
+                            data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0,
+                                                        force=force_retry)
                 if data:
                     mime = image_mime(data) or "image/webp"
                     self.send_response(200)
