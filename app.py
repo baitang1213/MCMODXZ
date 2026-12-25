@@ -142,6 +142,34 @@ def existing_instance(data_dir):
     return None
 
 
+def _unsafe_cleanup_dir(p: Path) -> bool:
+    r"""整目录删除前的安全检查：盘符根、系统目录、用户主目录一律拒绝。
+
+    卸载用 rd /s /q <程序目录>，若程序被装到 C:\ 或 C:\Windows，会把整个目录树删掉。
+    """
+    try:
+        t = Path(p).resolve()
+    except OSError:
+        t = Path(p)
+    if not t.anchor or len(t.parts) < 2:
+        return True
+    root = Path(t.anchor)
+    if t == root:
+        return True
+    try:
+        home = Path.home().resolve()
+    except OSError:
+        home = Path.home()
+    exact = {root / "Windows", root / "Users", root / "Program Files",
+             root / "Program Files (x86)", root / "ProgramData", home}
+    if t in exact:
+        return True
+    win = str(root / "Windows").lower() + os.sep
+    if str(t).lower().startswith(win):
+        return True
+    return False
+
+
 def run_uninstaller() -> int:
     """打包版的卸载入口：清理快捷方式、注册表条目与程序目录。"""
     import ctypes
@@ -155,11 +183,19 @@ def run_uninstaller() -> int:
         return user32.MessageBoxW(0, text, "MODXZ 卸载", flags)
 
     target = Path(sys.executable).resolve().parent
+    if _unsafe_cleanup_dir(target):
+        msg(f"程序所在目录为：\n{target}\n\n这看起来是盘符根目录或系统目录，"
+            "为避免误删，已取消自动清除目录。\n请手动删除程序文件。", MB_ICONWARN)
+        return 1
     if msg("确定要完全移除 MODXZ 吗？\n\n"
            "将删除：程序文件、桌面与开始菜单快捷方式、\n"
            "本目录 data\\ 内的数据（已抓取的 Mod 目录与链接）。",
            MB_YESNO | MB_ICONWARN) != IDYES:
         return 0
+    if not _stop_running_instance(target):
+        msg("检测到 MODXZ 仍在运行且未能退出，已取消卸载。\n请先在窗口里关闭它再重试。",
+            MB_ICONWARN)
+        return 1
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion"
@@ -183,6 +219,29 @@ def run_uninstaller() -> int:
                      creationflags=0x08000008)   # CREATE_NO_WINDOW | DETACHED
     msg("已卸载完成。程序目录将在几秒内自动清除。", MB_ICONINFO)
     return 0
+
+
+def _stop_running_instance(target: Path, wait_s: float = 10.0) -> bool:
+    """卸载/更新前停掉仍在运行的实例，否则 exe、数据库被占用，rd 删一半留残骸。
+
+    返回 True 表示现在已无实例在运行（本来就没运行也算）。
+    """
+    data_dir = Path(target) / "data"
+    port = existing_instance(data_dir)
+    if port is None:
+        return True
+    try:
+        tok = _local_token(port) if port else ""
+        _post_json(f"http://127.0.0.1:{port}/api/shutdown", {}, timeout=5.0,
+                   headers={"X-MCMX-Token": tok} if tok else None)
+    except Exception:  # noqa: BLE001
+        pass
+    deadline = time.time() + max(0.0, float(wait_s))
+    while time.time() < deadline:
+        time.sleep(0.25)
+        if existing_instance(data_dir) is None:
+            return True
+    return existing_instance(data_dir) is None
 
 
 def _post_json(url: str, obj: dict, timeout: float = 30.0, headers: dict | None = None) -> dict:
@@ -373,7 +432,7 @@ def daily_auto_sync_plan(store) -> list[tuple[str, str]]:
                 continue
             try:
                 day = time.strftime("%Y-%m-%d", time.localtime(int(float(store.get_meta(key) or 0))))
-            except (ValueError, TypeError, OSError):
+            except (ValueError, TypeError, OSError, OverflowError):
                 day = ""
             if day != today:
                 out.append((kind, game))
@@ -438,7 +497,7 @@ def main() -> int:
     port = 0 if args.port == 0 else find_port(args.port)
     try:
         _cap_mb = int(float(store.get_meta("thumb_cache_mb") or 400))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         _cap_mb = 400
     thumbs = ThumbCache(data_dir / "thumbs", cap_bytes=max(0, _cap_mb) * 1024 * 1024)
     try:

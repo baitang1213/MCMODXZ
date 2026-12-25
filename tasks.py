@@ -207,7 +207,7 @@ class TaskManager:
         """0=自动探测最优线程数；1-10=手动固定。"""
         try:
             v = int(float(self.store.get_meta("fetch_threads") or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             v = 0
         return max(0, min(10, v))
 
@@ -234,7 +234,7 @@ class TaskManager:
         # ---------- 增量判定：第 1 页是否全为旧数据 ----------
         try:
             last_sync = int(float(self.store.get_meta("last_sync_ts" + _sfx) or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             last_sync = 0
         try:
             local_count = self.store.count_mods(game)

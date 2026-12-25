@@ -128,7 +128,36 @@ def register_uninstall(target: Path, icon: str) -> None:
                               winreg.REG_SZ if isinstance(v, str) else winreg.REG_DWORD, v)
 
 
-def install_to(target: Path, quiet: bool = False) -> None:
+def unsafe_install_dir(target: Path) -> bool:
+    """盘符根 / 系统目录 / 用户主目录不能作为安装目录（卸载会 rd /s /q 整目录）。"""
+    try:
+        t = Path(target).resolve()
+    except OSError:
+        t = Path(target)
+    if not t.anchor or len(t.parts) < 2:
+        return True
+    root = Path(t.anchor)
+    if t == root:
+        return True
+    try:
+        home = Path.home().resolve()
+    except OSError:
+        home = Path.home()
+    exact = {root / "Windows", root / "Users", root / "Program Files",
+             root / "Program Files (x86)", root / "ProgramData", home}
+    if t in exact:
+        return True
+    win = str(root / "Windows").lower() + os.sep
+    if str(t).lower().startswith(win):
+        return True
+    return False
+
+
+def install_to(target: Path, quiet: bool = False) -> bool:
+    if unsafe_install_dir(target):
+        if not quiet:
+            msg("安装目录不能是盘符根目录、系统目录或用户主目录，请重新选择。", MB_ICONWARN)
+        return False
     target.mkdir(parents=True, exist_ok=True)
     exe_target = target / "MODXZ.exe"
     is_update = exe_target.exists()
@@ -196,6 +225,7 @@ def install_to(target: Path, quiet: bool = False) -> None:
     if not quiet:
         make_shortcuts(target, icon)
         register_uninstall(target, icon)
+    return True
 
 
 def prev_install_dir() -> Path | None:
@@ -213,7 +243,9 @@ def main() -> int:
     prev = prev_install_dir()
 
     if prev:                                   # 检测到上次安装 → 无论怎么调起都静默沿用旧目录
-        install_to(prev, quiet=True)
+        if not install_to(prev, quiet=True):
+            msg(f"上次安装目录异常（盘符根或系统目录）：\n{prev}\n已取消自动更新。", MB_ICONWARN)
+            return 1
         subprocess.Popen([str(prev / "MODXZ.exe")], cwd=str(prev))
         # 自删：延迟删除下载目录里的安装包本体（不影响已装程序，仅清理下载副本）
         try:
@@ -238,7 +270,8 @@ def main() -> int:
     if not chosen:
         return 0
     target = Path(chosen)
-    install_to(target)
+    if not install_to(target):
+        return 1
     if msg("安装完成！\n\n桌面与开始菜单已创建快捷方式（带应用图标）。\n"
            "已注册到 Windows「设置 → 应用」，可随时卸载。\n\n"
            "是否立即启动？", MB_YESNO | MB_ICONINFO) == IDYES:
@@ -251,7 +284,7 @@ if __name__ == "__main__":
     if "--quiet" in args:                      # 静默测试模式：仅复制文件
         d = Path(args[args.index("--quiet") + 1]) if len(args) > args.index("--quiet") + 1 \
             else Path(os.environ.get("TEMP", ".")) / "mcxq_quiet"
-        install_to(d, quiet=True)
-        print("quiet install ->", d)
-        raise SystemExit(0)
+        ok = install_to(d, quiet=True)
+        print(("quiet install -> " if ok else "UNSAFE quiet install dir -> ") + str(d))
+        raise SystemExit(0 if ok else 2)
     raise SystemExit(main())

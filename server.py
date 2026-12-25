@@ -29,12 +29,27 @@ from gb_client import GameBananaClient, GAME_IDS
 from nexus_client import (NexusAuthError, NexusClient, NexusError,
                           NexusPremiumRequired, DEFAULT_DOMAIN, parse_nxm, GAME_DOMAINS)
 from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
-                   files_sig, iso_utc, normalize_published, sort_files)
+                   files_sig, iso_utc, normalize_published, sort_files, _safe_ids)
 from thumb_cache import size_url, small_url, image_mime
 from tasks import TaskBusy, TaskManager
 from char_cn_lookup import lookup_char_cn_status
 from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout, fetch_mod_image_url as modulus_fetch_image_url, fetch_mod_netdisk as modulus_fetch_netdisk)
 
+
+
+_SQLITE_MAX_INT = 9223372036854775807
+
+
+def _path_id(raw) -> int | None:
+    """路径里的 mod id：必须是十进制数且能放进 SQLite INTEGER。
+
+    超界整数绑定到 SQLite 会抛 OverflowError，接口会变成 500；这里直接当非法 id。
+    """
+    s = str(raw or "").strip()
+    if not s.isdigit():
+        return None
+    n = int(s)
+    return n if n <= _SQLITE_MAX_INT else None
 
 
 def _close_edge_app_window(profile: Path) -> None:
@@ -66,7 +81,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.53.68"
+APP_VERSION = "1.53.96"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -1243,6 +1258,7 @@ def translate_text(store: Store, text: str) -> dict:
     dead: set = set()
     out_parts: list = []
     used = ""
+    partial = False
     for chunk in _split_chunks(text):
         translated, provider_name = "", ""
         for name, fn in (("bing", _mt_bing), ("google", _mt_google), ("mymemory", _mt_mymemory)):
@@ -1258,6 +1274,7 @@ def translate_text(store: Store, text: str) -> dict:
             dead.add(name)
         if not translated:
             if out_parts:
+                partial = True
                 break                       # 部分成功：返回已翻译部分
             return {"error": "翻译通道全部不可用（请稍后重试）"}
         used = provider_name
@@ -1265,6 +1282,10 @@ def translate_text(store: Store, text: str) -> dict:
     result = "\n".join(out_parts).strip()
     if not result:
         return {"error": "翻译失败"}
+    if partial:
+        # 半截译文不能写缓存：否则以后同样文本永远只拿到残缺结果
+        return {"ok": True, "text": result, "provider": used, "cached": False,
+                "truncated": truncated, "partial": True}
     store.trans_put(key, result, used or "unknown")
     return {"ok": True, "text": result, "provider": used, "cached": False, "truncated": truncated}
 
@@ -1590,7 +1611,11 @@ def make_handler(ctx: AppContext):
         def _text(self, s: str, mime: str = "text/plain; charset=utf-8", code: int = 200):
             self._bytes(s.encode("utf-8"), mime, code)
 
-        ALLOWED_OPEN_DOMAINS = ("nexusmods.com", "nexus-cdn.com", "gamebanana.com", "modulus.top", "pan.baidu.com", "pan.quark.cn", "mypikpak.com", "pikpak.com", "r2.dev")
+        ALLOWED_OPEN_DOMAINS = ("nexusmods.com", "nexus-cdn.com", "gamebanana.com", "modulus.top", "pan.baidu.com", "pan.quark.cn", "mypikpak.com", "pikpak.com", "r2.dev",
+                                 # 备用链接（gb_client.MIRROR_HOSTS）常落的站点，否则「打开」按钮会被白名单 400
+                                 "github.com", "drive.google.com", "mediafire.com", "mega.nz", "123pan.com",
+                                 "123684.com", "alipan.com", "aliyundrive.com", "quark.cn", "cloud.189.cn",
+                                 "catbox.moe", "onedrive.live.com")
         _IDM_PATHS = (
             r"C:\Program Files (x86)\Internet Download Manager\IDMan.exe",
             r"C:\Program Files\Internet Download Manager\IDMan.exe",
@@ -1737,7 +1762,10 @@ def make_handler(ctx: AppContext):
                 n = int(self.headers.get("Content-Length") or 0)
                 if n <= 0:
                     return {}
-                data = json.loads(self.rfile.read(n).decode("utf-8"))
+                # Infinity / NaN 不是标准 JSON，但 Python json 默认接受；它们进 int() 会抛
+                # OverflowError（limit/page 等直接变 500）。按“未提供”处理。
+                data = json.loads(self.rfile.read(n).decode("utf-8"),
+                                  parse_constant=lambda _c: None)
                 # 合法 JSON 但不是对象（如 [1,2] / "str" / null）：各处理器都按 dict 用，
                 # 这里直接当成空对象，免得后面 .get 抛 AttributeError 变成 500。
                 return data if isinstance(data, dict) else {}
@@ -1758,6 +1786,10 @@ def make_handler(ctx: AppContext):
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
             qs = urllib.parse.parse_qs(parsed.query)
+            # parse_qs 默认丢空值：?ids=（显式空 id 集）会变成没有 ids 参数 → 退化成全量。
+            # 补回空串，让 ids 的存在被识别并按空集处理。
+            if "ids" not in qs and re.search(r"(?:^|&)ids(?:=|&|$)", parsed.query):
+                qs["ids"] = [""]
             try:
                 if not self._guard(path):
                     return
@@ -1860,6 +1892,10 @@ def make_handler(ctx: AppContext):
                         _hit = ctx.store.char_cn_cache_get(_cg, _cn)
                         if _hit:
                             return self._json({"name": _hit})
+                        # 已连续查不到 >=3 次：负缓存生效，别每次 loadStats 都再去 BWiki 搜一遍
+                        if ctx.store.char_cn_cache_tries(_cg, _cn) >= 3:
+                            return self._json({"name": "", "source": "not_found",
+                                               "failed": False, "error": None})
                     _st = _lookup_char_cn(_cg, _cn, force=_force)
                     _got = _st.get("name") or ""
                     _failed = bool(_st.get("failed"))
@@ -1890,7 +1926,7 @@ def make_handler(ctx: AppContext):
                                        "dir": str(ctx.downloads.download_dir()),
                                        "route": ctx.store.get_meta("dl_route") or "auto",
                                        "proxy_url": ctx.store.get_meta("dl_proxy_url") or "",
-                                       "rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024,
+                                       "rate_limit_kb": ctx.store.meta_int("dl_rate_limit") // 1024,
                                        "max_concurrent": ctx.downloads.get_max_concurrent()})
                 if path == "/api/mods":
                     try: page = int(self._g(qs, "page", "1") or 1)
@@ -1899,7 +1935,7 @@ def make_handler(ctx: AppContext):
                     except (TypeError, ValueError): perpage = 50
                     page = max(1, page); perpage = max(1, min(200, perpage))
                     filters = self._filters(qs)
-                    if self._g(qs, "ids"):
+                    if "ids" in qs:          # 显式 ids=（空集）→ 空集，不能退化成无过滤全量
                         filters["ids"] = self._ids(qs)
                     total, items = ctx.store.query_mods(filters, page, perpage)
                     if ctx.thumbs:
@@ -1919,15 +1955,16 @@ def make_handler(ctx: AppContext):
                 if path.startswith("/api/thumb/"):
                     return self._thumb(path, qs)
                 if path.startswith("/api/mods/"):
-                    mid = path.rsplit("/", 1)[1]
-                    if not mid.isdigit():
+                    mid_i = _path_id(path.rsplit("/", 1)[1])
+                    if mid_i is None:
                         return self._json({"error": "非法 id"}, 400)
-                    d = ctx.store.get_mod(int(mid))
+                    d = ctx.store.get_mod(mid_i)
                     if not d:
                         return self._json({"error": "未找到该 mod"}, 404)
                     return self._json(d)
                 if path == "/api/links.txt":
-                    rows = ctx.store.export_rows({"ids": self._ids(qs), "sort": "name_asc"})
+                    rows = ctx.store.export_rows({"ids": self._ids(qs), "sort": "name_asc",
+                                                  "game": self._g(qs, "game", "wuwa") or "wuwa"})
                     return self._text(build_txt(rows).decode("utf-8"))
                 if path == "/api/export":
                     return self._export(qs)
@@ -2239,6 +2276,9 @@ def make_handler(ctx: AppContext):
                         v = str(dl_dir).strip()
                         if v and not Path(v).is_absolute():
                             return self._json({"error": "下载目录必须是绝对路径"}, 400)
+                        if v and (any(ord(c) < 32 for c in v)
+                                  or any(c in '<>"|?*' for c in v)):
+                            return self._json({"error": "下载目录包含非法字符"}, 400)
                         ctx.store.set_meta("download_dir", v)
                     pf = body.get("prev_folder")
                     if pf is not None:
@@ -2256,7 +2296,7 @@ def make_handler(ctx: AppContext):
                     if rl is not None:
                         try:
                             rl_kb = max(0, min(1024 * 100, int(float(rl))))   # 单位 KB/s，0=不限
-                        except (TypeError, ValueError):
+                        except (TypeError, ValueError, OverflowError):
                             rl_kb = 0
                         ctx.store.set_meta("dl_rate_limit", str(rl_kb * 1024))
                         try:
@@ -2268,7 +2308,7 @@ def make_handler(ctx: AppContext):
                         "min_interval": ctx.client.min_interval,
                         "blur_sensitive": (ctx.store.get_meta("blur_sensitive") or "0") == "1",
                         "download_dir": str(ctx.downloads.download_dir()),
-                        "dl_rate_limit_kb": int((ctx.store.get_meta("dl_rate_limit") or "0") or 0) // 1024,
+                        "dl_rate_limit_kb": ctx.store.meta_int("dl_rate_limit") // 1024,
                     })
                 if path == "/api/fix_previews":
                     code, payload = _handle_fixprev_start(ctx, (body or {}).get("folder"))
@@ -2295,7 +2335,7 @@ def make_handler(ctx: AppContext):
             mode = str(body.get("mode") or "filter")
             force = bool(body.get("force"))
             if mode == "ids":
-                ids = [int(i) for i in (body.get("ids") or []) if str(i).isdigit()]
+                ids = _safe_ids(str(i) for i in (body.get("ids") or []) if str(i).isdigit())
                 if not ids:
                     return self._json({"error": "未选择任何 mod"}, 400)
                 if not force:
@@ -2348,6 +2388,9 @@ def make_handler(ctx: AppContext):
         def _export(self, qs: dict):
             fmt = (self._g(qs, "format", "csv") or "csv").lower()
             scope = (self._g(qs, "scope", "filter") or "filter").lower()
+            # scope 会拼进导出文件名，必须限定取值（否则 ../ 能拼出路径穿越的文件名）
+            if scope not in ("all", "ids", "filter"):
+                return self._json({"error": "scope 只能是 all / ids / filter"}, 400)
             sort = self._g(qs, "sort", "updated_desc")
             if scope == "all":
                 f = {"sort": sort}
@@ -2381,7 +2424,7 @@ def make_handler(ctx: AppContext):
             模序新记录常只有预览地址，预览 502 时同步回退原图并懒解析详情。
             """
             mid = (path.rsplit("/", 1)[-1] or "").split(".")[0]
-            if not mid.isdigit():
+            if _path_id(mid) is None:
                 return self._json({"error": "非法 id"}, 400)
             size = 100
             try:
@@ -2506,7 +2549,7 @@ def make_handler(ctx: AppContext):
         def _modulus_filters(self, qs: dict) -> dict:
             return {"q": self._g(qs, "q"), "sort": self._g(qs, "sort", "updated_desc"),
                     "char": self._g(qs, "char", "all"), "mode": self._g(qs, "mode", "all"),
-                    "ids": self._ids(qs) if self._g(qs, "ids") else None,
+                    "ids": self._ids(qs) if "ids" in qs else None,
                     "game": self._g(qs, "game", "wuwa") or "wuwa"}
 
         def _modulus_get(self, path: str, qs: dict):
@@ -2544,9 +2587,9 @@ def make_handler(ctx: AppContext):
                 return self._json({"total": total, "page": page, "perpage": perpage, "items": items})
             if path.startswith("/api/modulus/mods/"):
                 _mp = [x for x in path[len("/api/modulus/mods/"):].split("/") if x]
-                if len(_mp) == 1 and _mp[0].isdigit():
+                if len(_mp) == 1 and _path_id(_mp[0]) is not None:
                     _mg = self._g(qs, "game", "wuwa") or "wuwa"
-                    _d = ctx.store.modulus_get(int(_mp[0]), _mg)
+                    _d = ctx.store.modulus_get(_path_id(_mp[0]), _mg)
                     if not _d:
                         return self._json({"error": "未找到该 mod"}, 404)
                     return self._json(_d)
@@ -2625,16 +2668,17 @@ def make_handler(ctx: AppContext):
                 except (TypeError, ValueError): perpage = 50
                 page = max(1, page); perpage = max(1, min(200, perpage))
                 _nf = self._nexus_filters(qs)
-                if self._g(qs, "ids"): _nf["ids"] = self._ids(qs)
+                if "ids" in qs: _nf["ids"] = self._ids(qs)
                 total, items = ctx.store.nexus_query(_nf, page, perpage)
                 return self._json({"total": total, "page": page, "perpage": perpage, "items": items})
             if path.startswith("/api/nexus/mods/"):
                 rest = [p for p in path[len("/api/nexus/mods/"):].split("/") if p]
                 _ng = self._g(qs, "game", "wuwa") or "wuwa"
-                if len(rest) == 2 and rest[0].isdigit() and rest[1] == "description":
-                    return self._nexus_description(int(rest[0]), _ng)
-                if len(rest) == 1 and rest[0].isdigit():
-                    d = ctx.store.nexus_get(int(rest[0]), _ng)
+                _mid = _path_id(rest[0]) if rest else None
+                if len(rest) == 2 and _mid is not None and rest[1] == "description":
+                    return self._nexus_description(_mid, _ng)
+                if len(rest) == 1 and _mid is not None:
+                    d = ctx.store.nexus_get(_mid, _ng)
                     if not d:
                         return self._json({"error": "未找到该 mod（请先同步 Nexus 列表）"}, 404)
                     return self._json(d)
@@ -2748,9 +2792,9 @@ def make_handler(ctx: AppContext):
             _aFiles 只给最新未归档文件，见 04-E33），集合变化时回写校准。
             """
             parts = [p for p in path.split("/") if p]      # api gb mods <id> detail
-            if len(parts) < 5 or not parts[3].isdigit():
+            if len(parts) < 5 or _path_id(parts[3]) is None:
                 return self._json({"error": "非法 id"}, 400)
-            mid = int(parts[3])
+            mid = _path_id(parts[3])
             row = ctx.store.get_mod(mid)
             desc = (row or {}).get("desc_full") or ""
             mirrors = (row or {}).get("mirrors") or []
@@ -2765,9 +2809,9 @@ def make_handler(ctx: AppContext):
             files_err = ""
             try:
                 live = ctx.client.mod_files(mid).get("files") or []
-            except Exception as e:  # noqa: BLE001  轻量接口失败时退回详情页数据
+            except Exception as e:  # noqa: BLE001  轻量接口失败时退回详情页数据（或库内快照）
                 files_err = f"{type(e).__name__}: {e}"[:300]
-                live = (d or {}).get("files") or []
+                live = (d or {}).get("files") or (row or {}).get("files") or []
             reconciled = 0
             fallback = (row or {}).get("added_ts")
             try:
@@ -2864,7 +2908,7 @@ def make_handler(ctx: AppContext):
             mode = str(body.get("mode") or "internal").lower()
             game = str(body.get("game") or "wuwa")
             try:
-                ids = [int(x) for x in (body.get("ids") or [])]
+                ids = _safe_ids([int(x) for x in (body.get("ids") or [])])
             except (TypeError, ValueError):
                 return self._json({"error": "ids 参数错误"}, 400)
             ids = list(dict.fromkeys(ids))[:500]
@@ -2981,6 +3025,8 @@ def make_handler(ctx: AppContext):
         def _nexus_export(self, qs: dict):
             fmt = (self._g(qs, "format", "csv") or "csv").lower()
             scope = (self._g(qs, "scope", "filter") or "filter").lower()
+            if scope not in ("all", "ids", "filter"):
+                return self._json({"error": "scope 只能是 all / ids / filter"}, 400)
             _ng = self._g(qs, "game", "wuwa") or "wuwa"
             _nd = GAME_DOMAINS.get(_ng, DEFAULT_DOMAIN)
             if scope == "all":
@@ -3009,9 +3055,13 @@ def make_handler(ctx: AppContext):
         # ---------------------------------------------------------- nxm 收件箱
         def _inbox_load(self) -> list:
             try:
-                return json.loads(ctx.store.get_meta("nxm_inbox") or "[]")
-            except json.JSONDecodeError:
+                data = json.loads(ctx.store.get_meta("nxm_inbox") or "[]")
+            except (json.JSONDecodeError, TypeError):
                 return []
+            # 损坏/旧格式（不是数组、或混入非对象元素）当空收件箱，避免 _inbox_push 的 insert 崩成 500
+            if not isinstance(data, list):
+                return []
+            return [x for x in data if isinstance(x, dict)]
 
         def _inbox_push(self, item: dict) -> None:
             items = self._inbox_load()
@@ -3115,7 +3165,7 @@ def make_handler(ctx: AppContext):
                 limit = body.get("limit")
                 limit = int(limit) if limit else None
                 if mode == "ids":
-                    ids = [int(i) for i in (body.get("ids") or []) if str(i).isdigit()]
+                    ids = _safe_ids(str(i) for i in (body.get("ids") or []) if str(i).isdigit())
                     if not ids:
                         return self._json({"error": "未选择任何 mod"}, 400)
                     if not force:

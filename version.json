@@ -1,7 +1,7 @@
 {
- "version": "1.53.68",
- "notes": "v1.53.68：补预览图全面重做（自动识别游戏、多格式、可取消、失败/未匹配明细、并发下载），修复同名误配、长路径与 AVIF/BMP 预览、选文件夹兼容性、链接表跨游戏串数据、下载器误删 .part 与同名覆盖等问题。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.68/MODXZ-Setup-1.53.68.exe",
- "sha256": "8c1667489a60a04fe697b8a7843b1e84fb03d5d35d0f1e09270c575b15e1d15a",
- "size": 22167278
+ "version": "1.53.96",
+ "notes": "v1.53.96：健壮性与体验加固——非法参数（超大整数、Infinity/NaN、空 ids、NUL、scope）与损坏 JSON 数据不再 500；安装/卸载目录安全校验与卸载前优雅停实例；下载目录非法字符、下载记录字段、文件名解码修正；收藏列表分页、常驻轮询、下载方式弹窗 Esc、导出筛选参数、备用链接白名单；翻译半截缓存、角色中文名负缓存、模序搜索转义等。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.96/MODXZ-Setup-1.53.96.exe",
+ "sha256": "b010217be4bca793ff071cf27c38236e5c543bd630ca7ef3c2bedfcc15d1c498",
+ "size": 22172237
 }

@@ -1692,26 +1692,34 @@ async function loadCatalogMods(append = false) {
   S.total = d.total; S.items = d.items;
   renderTable(); renderPager(); updateFavUI();
 }
-async function loadFavorites() {
+async function loadFavorites(append = false) {
   const _vseq = VIEW_SEQ, _vg = S.game;
   const ids = favIds();
   if (!ids.length) {
-    S.total = 0; S.items = [];
+    S.total = 0; S.items = []; S.page = 1;
     renderTable(); renderPager(); updateFavUI();
     return;
   }
-  const d = await api("/api/mods?" + params({ ids: ids.join(",") }).toString());
+  if (append && (!S.total || S.items.length >= S.total)) return;
+  const page = append ? S.page + 1 : 1;
+  const d = await api("/api/mods?" + params({ ids: ids.join(","), page: String(page) }).toString());
   if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
-  S.total = d.total; S.items = d.items;
+  if (append) {
+    if (!d.items || !d.items.length) return;
+    S.page = page; S.total = d.total; S.items = S.items.concat(d.items);
+    saveGameMemory();
+  } else {
+    S.page = 1; S.total = d.total; S.items = d.items;
+  }
   renderTable(); renderPager(); updateFavUI();
 }
 async function loadMods(append = false) {
-  return FAV_MODE ? loadFavorites() : loadCatalogMods(append);
+  return FAV_MODE ? loadFavorites(append) : loadCatalogMods(append);
 }
 
 let _moreLoading = false;
 async function maybeLoadMore() {
-  if (PAGE_VIEW !== "market" || FAV_MODE || _moreLoading) return;
+  if (PAGE_VIEW !== "market" || _moreLoading) return;
   if (window.scrollY + window.innerHeight < document.documentElement.scrollHeight - 600) return;
   _moreLoading = true;
   try {
@@ -2005,7 +2013,8 @@ function applyTask(t) {
   const pct = t.total ? Math.min(100, Math.round(t.done / t.total * 100)) : 0;
   $("#barFill").style.width = pct + "%";
   $("#progressText").textContent = idle ? "" : taskText(t);
-  if (!running && S.timer) { clearInterval(S.timer); S.timer = null; }
+  // 注意：不要在这里 clearInterval —— 轮询是「常驻监视」，要能发现后台（每日自动同步/其它窗口）触发的任务；
+  // 之前空闲时清掉定时器后，自动同步开始/结束界面都不再跟进。
 }
 
 async function refreshAll() {
@@ -2067,7 +2076,7 @@ function doExport(scope, format) {
   const p = new URLSearchParams({ scope, format, game: S.game });
   if (scope === "filter") {
     p.set("q", S.q); p.set("char", S.char); p.set("sort", S.sort);
-    p.set("rated", S.rated); p.set("fetched", S.fetched);
+    p.set("rated", S.rated); p.set("fetched", S.fetched); p.set("fmt", S.fmt || "");
   }
   if (scope === "ids") p.set("ids", [...S.selected].join(","));
   downloadWithToken("/api/export?" + p.toString())
@@ -2125,7 +2134,7 @@ $("#btnSelClear").onclick = () => { S.selected.clear(); renderTable(); updateFet
 $("#btnCopySel").onclick = async () => {
   const ids = [...S.selected].join(",");
   try {
-    const r = await fetch("/api/links.txt?ids=" + ids, { headers: withTok() });
+    const r = await fetch("/api/links.txt?ids=" + ids + "&game=" + encodeURIComponent(S.game), { headers: withTok() });
     const text = await r.text();
     if (!text.trim()) { toast("所选 Mod 还没有抓取过链接，请先抓取", "err"); return; }
     copy(text, "已复制所选 Mod 的全部下载链接");
@@ -2355,26 +2364,37 @@ function nxParams(extra) {
 
 async function nxLoad(append = false) {
   const _vseq = VIEW_SEQ, _vg = S.game;
-  if (append && !FAV_MODE) {
-    if (!NX.total || NX.items.length >= NX.total) return;
-    const p = nxParams(); p.set("page", String(NX.page + 1));
-    const d = await api("/api/nexus/mods?" + p.toString());
-    if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
-    if (!d.items || !d.items.length) return;
-    NX.page += 1; NX.total = d.total; NX.items = NX.items.concat(d.items);
-    saveGameMemory();
-    nxRender(); nxRenderPager();
-    return;
-  }
-  let qs;
+  let qs, page = 1;
   if (FAV_MODE) {
     const ids = favNxIds();
-    if (!ids.length) { NX.total = 0; NX.items = []; nxRender(); nxRenderPager(); return; }
-    qs = nxParams({ ids: ids.join(",") }).toString();
-  } else { NX.page = 1; qs = nxParams().toString(); }
+    if (!ids.length) { NX.total = 0; NX.items = []; NX.page = 1; nxRender(); nxRenderPager(); return; }
+    if (append && (!NX.total || NX.items.length >= NX.total)) return;
+    page = append ? NX.page + 1 : 1;
+    qs = nxParams({ ids: ids.join(","), page: String(page) }).toString();
+  } else {
+    if (append) {
+      if (!NX.total || NX.items.length >= NX.total) return;
+      page = NX.page + 1;
+      const p = nxParams(); p.set("page", String(page));
+      const d = await api("/api/nexus/mods?" + p.toString());
+      if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
+      if (!d.items || !d.items.length) return;
+      NX.page = page; NX.total = d.total; NX.items = NX.items.concat(d.items);
+      saveGameMemory();
+      nxRender(); nxRenderPager();
+      return;
+    }
+    qs = nxParams().toString();
+  }
   const d = await api("/api/nexus/mods?" + qs);
   if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
-  NX.total = d.total; NX.items = d.items;
+  if (append) {
+    if (!d.items || !d.items.length) return;
+    NX.page = page; NX.total = d.total; NX.items = NX.items.concat(d.items);
+    saveGameMemory();
+  } else {
+    NX.page = 1; NX.total = d.total; NX.items = d.items;
+  }
   nxRender(); nxRenderPager();
 }
 
@@ -2554,6 +2574,7 @@ function nxExport(scope, format) {
   const p = new URLSearchParams({ scope, format, game: S.game });
   if (scope === "filter") {
     p.set("q", NX.q); p.set("sort", NX.sort); p.set("files", NX.files); p.set("adult", NX.adult);
+    p.set("char", NX.char); p.set("fmt", NX.fmt || "");
   }
   if (scope === "ids") p.set("ids", [...NX.selected].join(","));
   downloadWithToken("/api/nexus/export?" + p.toString())
@@ -2720,17 +2741,25 @@ async function mdLoadSettings() {
   }
   renderChips();
 }
-async function mdLoadFavorites() {
+async function mdLoadFavorites(append = false) {
   const _vseq = VIEW_SEQ, _vg = S.game;
   const ids = favMdIds();
-  if (!ids.length) { MD.total = 0; MD.items = []; mdRender(); return; }
-  const p = new URLSearchParams({ game: _vg, ids: ids.join(","), perpage: String(MD.perpage), page: "1" });
+  if (!ids.length) { MD.total = 0; MD.items = []; MD.page = 1; mdRender(); return; }
+  if (append && (!MD.total || MD.items.length >= MD.total)) return;
+  const page = append ? MD.page + 1 : 1;
+  const p = new URLSearchParams({ game: _vg, ids: ids.join(","), perpage: String(MD.perpage), page: String(page) });
   const d = await api("/api/modulus/mods?" + p.toString());
   if (_vseq !== VIEW_SEQ || _vg !== S.game) return;
-  MD.total = d.total; MD.items = d.items; mdRender();
+  if (append) {
+    if (!d.items || !d.items.length) return;
+    MD.page = page; MD.total = d.total; MD.items = MD.items.concat(d.items);
+  } else {
+    MD.page = 1; MD.total = d.total; MD.items = d.items;
+  }
+  mdRender();
 }
 async function mdLoad(append = false) {
-  if (FAV_MODE) return await mdLoadFavorites();
+  if (FAV_MODE) return await mdLoadFavorites(append);
   const _vseq = VIEW_SEQ, _vg = S.game;
   try {
     if (append) {
@@ -3364,6 +3393,7 @@ function closeSettings() { leaveSpecialPage(); }
 $("#settingsClose").addEventListener("click", closeSettings);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (!$("#dlModeModal").classList.contains("hidden")) { closeDlModePicker(); return; }
     if (!$("#imgModal").classList.contains("hidden")) { $("#imgModal").classList.add("hidden"); syncBodyScrollLock(); return; }
     if (!$("#modDetailModal").classList.contains("hidden")) { closeModDetail(); return; }
     if (!$("#settingsModal").classList.contains("hidden")) { closeSettings(); return; }

@@ -24,6 +24,28 @@ import re as _re
 _FMT_3D_RE = _re.compile(r"3d\s*migoto|d3d11|ntmi|xxmi", _re.I)
 _FMT_PAK_RE = _re.compile(r"(?<![a-z])pak(mod)?s?(?![a-z])|~mods|\.pak\b", _re.I)
 
+# SQLite 绑定整数只能是 64 位有符号；超界的 page/limit/ids 直接绑定会抛 OverflowError → 500
+_SQLITE_MAX_INT = 9223372036854775807
+_PAGE_MAX = 1_000_000
+
+
+def _safe_int(value) -> int | None:
+    """转成 SQLite 可绑定的 64 位整数；非法或超界返回 None。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if -_SQLITE_MAX_INT <= n <= _SQLITE_MAX_INT else None
+
+
+def _safe_ids(values) -> list[int]:
+    out = []
+    for v in (values or []):
+        n = _safe_int(v)
+        if n is not None:
+            out.append(n)
+    return out
+
 
 def _ue4ss_positive(t: str) -> bool:
     low = t.lower()
@@ -285,7 +307,7 @@ def iso_utc(ts) -> str:
     """
     try:
         n = int(float(ts))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return ""
     if n <= 0:
         return ""
@@ -320,7 +342,7 @@ def normalize_published(f: dict, mod_fallback_ts=None) -> dict:
     for key in ("added_ts", "date_ts"):
         try:
             ts = int(float(out.get(key) or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             ts = 0
         if ts > 0:
             basis = "file"
@@ -332,7 +354,7 @@ def normalize_published(f: dict, mod_fallback_ts=None) -> dict:
     if ts <= 0 and out.get("published_ts"):
         try:
             ts = int(float(out.get("published_ts") or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             ts = 0
         if ts > 0:
             basis = out.get("published_basis") or "file"
@@ -343,7 +365,7 @@ def normalize_published(f: dict, mod_fallback_ts=None) -> dict:
     if ts <= 0:
         try:
             ts = int(float(mod_fallback_ts or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             ts = 0
         basis = "mod" if ts > 0 else "none"
     if ts > 0:
@@ -376,6 +398,26 @@ def sort_files(files: list) -> list:
             fid = 0
         return (ts, fid)
     return sorted(files or [], key=key, reverse=True)
+
+
+def _files_from_json(raw) -> list[dict]:
+    """files_json → 文件记录列表；损坏或形状不对（非数组、非对象元素）时跳过坏项，别让接口 500。"""
+    try:
+        data = json.loads(raw or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [f for f in data if isinstance(f, dict)]
+
+
+def _json_list(raw) -> list:
+    """JSON 数组字段（ratings / mirrors_json 等）容错：解析失败或不是数组时返回空列表。"""
+    try:
+        data = json.loads(raw or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return data if isinstance(data, list) else []
 
 
 def files_sig(files) -> tuple:
@@ -688,7 +730,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         # 详情自愈路径可能传入"没有时间"的文件记录；已抓到的时间不能被抹掉
         prev = {}
         try:
-            for of in json.loads((row["files_json"] if row else "") or "[]"):
+            for of in _files_from_json(row["files_json"] if row else ""):
                 if of.get("published_at"):
                     prev[of.get("id")] = of
         except json.JSONDecodeError:
@@ -745,6 +787,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
 
     def filter_not_fetched(self, ids: list[int]) -> list[int]:
         """从给定 id 中剔除已抓取过下载链接的（不在库中的保留，将按插入处理）。"""
+        ids = _safe_ids(ids)
         if not ids:
             return []
         conn = self._conn()
@@ -765,13 +808,13 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         clauses.append("game = ?")
         args.append(game)
         if "ids" in f:  # 显式指定 id 集合；空集合按空集处理，避免误导出全量
-            ids = [int(i) for i in (f.get("ids") or [])][:5000]
+            ids = _safe_ids(f.get("ids") or [])[:5000]
             if ids:
                 clauses.append(f"id IN ({','.join('?' * len(ids))})")
                 args += ids
             else:
                 clauses.append("0")
-        q = (f.get("q") or "").strip()
+        q = (f.get("q") or "").strip().replace("\x00", "")   # FTS5 MATCH 遇到 NUL 报 unterminated string
         if q:
             # 优先用 FTS5（trigram 分词，支持中英文子串，≥3 字符）；否则退回 LIKE
             if getattr(self, "_fts", False) and len(q) >= 3:
@@ -809,7 +852,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         where, args = self._where(f)
         order = SORTS.get(str(f.get("sort") or DEFAULT_SORT), SORTS[DEFAULT_SORT])
         perpage = max(1, min(200, int(perpage)))
-        page = max(1, int(page))
+        page = max(1, min(_PAGE_MAX, int(page)))
         conn = self._conn()
         total = conn.execute(f"SELECT COUNT(*) FROM mods{where}", args).fetchone()[0]
         rows = conn.execute(
@@ -822,9 +865,10 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         where, args = self._where(f)
         order = SORTS.get(str(f.get("sort") or DEFAULT_SORT), SORTS[DEFAULT_SORT])
         sql = f"SELECT id FROM mods{where} ORDER BY {order}"
-        if limit:
+        limit = _safe_int(limit)
+        if limit and limit > 0:
             sql += " LIMIT ?"
-            args = args + [int(limit)]
+            args = args + [limit]
         conn = self._conn()
         return [r[0] for r in conn.execute(sql, args).fetchall()]
 
@@ -836,6 +880,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                                       mod_id, started_at, finished_at, tmp_dir)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(id) DO UPDATE SET
+                 url=excluded.url, name=excluded.name, size=excluded.size, path=excluded.path,
                  done=excluded.done, state=excluded.state, phase=excluded.phase,
                  tmp_dir=excluded.tmp_dir,
                  finished_at=COALESCE(excluded.finished_at, downloads.finished_at)""",
@@ -874,17 +919,11 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             return None
         d = dict(row)
         try:
-            d["files"] = sort_files(json.loads(d.pop("files_json") or "[]"))
+            d["files"] = sort_files(_files_from_json(d.pop("files_json")))
         except json.JSONDecodeError:
             d["files"] = []
-        try:
-            d["ratings"] = json.loads(d.pop("ratings") or "[]")
-        except json.JSONDecodeError:
-            d["ratings"] = []
-        try:
-            d["mirrors"] = json.loads(d.pop("mirrors_json") or "[]")
-        except json.JSONDecodeError:
-            d["mirrors"] = []
+        d["ratings"] = _json_list(d.pop("ratings"))
+        d["mirrors"] = _json_list(d.pop("mirrors_json"))
         d["desc_full"] = d.get("desc_full") or ""
         return d
 
@@ -898,7 +937,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         for r in rows:
             d = dict(r)
             try:
-                d["files"] = sort_files(json.loads(d.pop("files_json") or "[]"))
+                d["files"] = sort_files(_files_from_json(d.pop("files_json")))
             except json.JSONDecodeError:
                 d["files"] = []
             out.append(d)
@@ -976,7 +1015,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         fallback = row["created_ts"] if row else None
         prev = {}
         try:
-            for of in json.loads((row["files_json"] if row else "") or "[]"):
+            for of in _files_from_json(row["files_json"] if row else ""):
                 if of.get("published_at"):
                     prev[of.get("id")] = of
         except json.JSONDecodeError:
@@ -1007,6 +1046,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         conn.commit()
 
     def nexus_filter_not_fetched(self, ids: list[int], game: str = "wuwa") -> list[int]:
+        ids = _safe_ids(ids)
         if not ids:
             return []
         conn = self._conn()
@@ -1026,13 +1066,13 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         clauses.append("game = ?")
         args.append(game)
         if "ids" in f:
-            ids = [int(i) for i in (f.get("ids") or [])][:5000]
+            ids = _safe_ids(f.get("ids") or [])[:5000]
             if ids:
                 clauses.append(f"id IN ({','.join('?' * len(ids))})")
                 args += ids
             else:
                 clauses.append("0")
-        q = (f.get("q") or "").strip()
+        q = (f.get("q") or "").strip().replace("\x00", "")
         if q:
             like = f"%{q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')}%"
             clauses.append("(name LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' "
@@ -1084,7 +1124,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         where, args = self._nexus_where(f)
         order = NEXUS_SORTS.get(str(f.get("sort") or NEXUS_DEFAULT_SORT), NEXUS_SORTS[NEXUS_DEFAULT_SORT])
         perpage = max(1, min(200, int(perpage)))
-        page = max(1, int(page))
+        page = max(1, min(_PAGE_MAX, int(page)))
         conn = self._conn()
         total = conn.execute(f"SELECT COUNT(*) FROM nexus_mods{where}", args).fetchone()[0]
         rows = conn.execute(
@@ -1096,9 +1136,10 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         where, args = self._nexus_where(f)
         order = NEXUS_SORTS.get(str(f.get("sort") or NEXUS_DEFAULT_SORT), NEXUS_SORTS[NEXUS_DEFAULT_SORT])
         sql = f"SELECT id FROM nexus_mods{where} ORDER BY {order}"
-        if limit:
+        limit = _safe_int(limit)
+        if limit and limit > 0:
             sql += " LIMIT ?"
-            args = args + [int(limit)]
+            args = args + [limit]
         conn = self._conn()
         return [r[0] for r in conn.execute(sql, args).fetchall()]
 
@@ -1110,7 +1151,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             return None
         d = dict(row)
         try:
-            d["files"] = sort_files(json.loads(d.pop("files_json") or "[]"))
+            d["files"] = sort_files(_files_from_json(d.pop("files_json")))
         except json.JSONDecodeError:
             d["files"] = []
         return d
@@ -1146,7 +1187,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         for r in rows:
             d = dict(r)
             try:
-                d["files"] = sort_files(json.loads(d.pop("files_json") or "[]"))
+                d["files"] = sort_files(_files_from_json(d.pop("files_json")))
             except json.JSONDecodeError:
                 d["files"] = []
             out.append(d)
@@ -1219,7 +1260,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
         ids = f.get("ids")
         if ids is not None:
             try:
-                ids = [int(x) for x in (ids or []) if str(x).strip().lstrip("-").isdigit()]
+                ids = _safe_ids(x for x in (ids or []) if str(x).strip().lstrip("-").isdigit())
             except Exception:  # noqa: BLE001
                 ids = []
             ids = list(dict.fromkeys(ids))[:5000]
@@ -1228,10 +1269,12 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             else:
                 clauses.append(f"id IN ({','.join('?' * len(ids))})")
                 args += ids
-        q = (f.get("q") or "").strip()
+        q = (f.get("q") or "").strip().replace("\x00", "")
         if q:
-            like = "%" + q + "%"
-            clauses.append("(name LIKE ? OR author LIKE ? OR character_name LIKE ? OR description LIKE ?)")
+            # 与 GameBanana / Nexus 搜索一致：% 和 _ 按字面匹配，不能当通配符
+            like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            clauses.append("(name LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' "
+                           "OR character_name LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')")
             args += [like, like, like, like]
         ch = str(f.get("char") or "all")
         if ch and ch != "all":
@@ -1247,7 +1290,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                  "downloads_desc": "downloads DESC, id DESC",
                  "name_asc": "name COLLATE NOCASE ASC, id DESC"}
         order = sorts.get(str(f.get("sort") or "updated_desc"), sorts["updated_desc"])
-        perpage = max(1, min(200, int(perpage))); page = max(1, int(page))
+        perpage = max(1, min(200, int(perpage))); page = max(1, min(_PAGE_MAX, int(page)))
         where = " WHERE " + " AND ".join(clauses)
         conn = self._conn()
         total = conn.execute("SELECT COUNT(*) FROM modulus_mods" + where, args).fetchone()[0]
@@ -1412,7 +1455,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             "WHERE files_json IS NOT NULL AND files_json!='' ORDER BY id").fetchall()
         for i, r in enumerate(rows, 1):
             try:
-                files = json.loads(r["files_json"] or "[]")
+                files = _files_from_json(r["files_json"])
             except json.JSONDecodeError:
                 files = []
             norm = [normalize_published(f, r["added_ts"]) for f in files]
@@ -1432,7 +1475,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             "WHERE files_json IS NOT NULL AND files_json!='' ORDER BY id").fetchall()
         for i, r in enumerate(nrows, 1):
             try:
-                files = json.loads(r["files_json"] or "[]")
+                files = _files_from_json(r["files_json"])
             except json.JSONDecodeError:
                 files = []
             norm = [normalize_published(f, r["created_ts"]) for f in files]
@@ -1470,6 +1513,13 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             (game, name)).fetchone()
         return (row[0] or "") if row else ""
 
+    def char_cn_cache_tries(self, game: str, name: str) -> int:
+        """该 (game,name) 的失败尝试次数（status!='ok' 的行）；没有记录返回 0。"""
+        row = self._conn().execute(
+            "SELECT tries FROM char_cn_cache WHERE game=? AND name=? AND status != 'ok'",
+            (game, name)).fetchone()
+        return int(row[0] or 0) if row else 0
+
     def char_cn_cache_put(self, game: str, name: str, cn_name: str, source: str = "bwiki") -> None:
         conn = self._conn()
         conn.execute(
@@ -1502,7 +1552,7 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             return int(default)
         try:
             return int(float(raw))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return int(default)
 
     def set_meta(self, k: str, v: str) -> None:

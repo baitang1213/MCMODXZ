@@ -134,6 +134,24 @@ def safe_name(name: str) -> str:
     return s[:150].rstrip(" .") or "download.bin"
 
 
+def cd_filename(cd: str) -> str:
+    """从 Content-Disposition 解析文件名：支持 filename*=UTF-8''百分号编码 与普通 filename。
+
+    下载阶段与探测阶段必须用同一套解析，否则 filename* 里的 %XX 会被当成字面文件名。
+    """
+    if not cd:
+        return ""
+    m = re.search(r"filename\*?=\s*\"?(?:UTF-8'')?([^\";]+)\"?", cd, re.I)
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    try:
+        raw = raw.encode("latin-1").decode("utf-8")   # 修复 UTF-8 头被按 latin-1 解码的乱码
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        pass
+    return urllib.parse.unquote(raw)
+
+
 def unique_target(d, fname: str, used: set) -> tuple[str, Path]:
     """目标文件已存在或被别的任务占用时自动加 (1)(2)…，避免静默覆盖已有文件。
 
@@ -238,9 +256,13 @@ class DownloadManager:
         d = Path(custom) if custom else self.base_dir
         try:
             d.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except (OSError, ValueError):
+            # 含 NUL 等非法字符的路径 mkdir 抛 ValueError（不是 OSError），同样回退默认目录
             d = self.base_dir / "downloads"
-            d.mkdir(parents=True, exist_ok=True)
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+            except (OSError, ValueError):
+                pass
         return d
 
     @staticmethod
@@ -324,8 +346,11 @@ class DownloadManager:
             raise ValueError("仅支持 http/https 链接")
         if any(ord(c) > 127 for c in url):   # 含中文等非 ASCII → 百分号编码（HTTP 请求要求 ASCII）
             sp = urlsplit(url)
+            # 查询串也要编码：只编 path 的话 ?name=中文 会让 http.client 抛 ascii codec 错误
             url = urlunsplit((sp.scheme, sp.netloc,
-                              urllib.parse.quote(sp.path), sp.query, sp.fragment))
+                              urllib.parse.quote(sp.path),
+                              urllib.parse.quote(sp.query, safe="=&%+/?:@!$'()*,;~-._"),
+                              sp.fragment))
         if not name:                       # 通用下载：从 URL 推导文件名
             base = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
             name = urllib.parse.unquote(base) or "download"
@@ -944,14 +969,9 @@ class DownloadManager:
                             if not e["size"]:
                                 e["size"] = int(hr.headers.get("Content-Length") or 0)
                             cd = hr.headers.get("Content-Disposition") or ""
-                            m = re.search(r"filename[^;=]*=\s*\"?([^\";]+)\"?", cd)
-                            if m:
-                                raw_name = m.group(1)
-                                try:
-                                    raw_name = raw_name.encode("latin-1").decode("utf-8")
-                                except (UnicodeDecodeError, UnicodeEncodeError):
-                                    pass
-                                new_name = safe_name(urllib.parse.unquote(raw_name))
+                            raw_name = cd_filename(cd)
+                            if raw_name:
+                                new_name = safe_name(raw_name)
                             else:
                                 # 用「最终跳转后的地址」取文件名：/dl/1908676 本身没有文件名
                                 final_url = hr.geturl() or e["url"]
@@ -1041,13 +1061,8 @@ class DownloadManager:
             self._reg(e["id"], r)
             try:
                 cd = r.headers.get("Content-Disposition") or ""
-                m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", cd)
-                if m:
-                    raw_name = m.group(1)
-                    try:
-                        raw_name = raw_name.encode("latin-1").decode("utf-8")   # 修复 UTF-8 头被按 latin-1 解码的乱码
-                    except (UnicodeDecodeError, UnicodeEncodeError):
-                        pass
+                raw_name = cd_filename(cd)
+                if raw_name:
                     new_name = safe_name(raw_name)
                     if new_name != Path(e["path"]).name:
                         e["path"] = str(Path(e["path"]).parent / new_name)
