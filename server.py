@@ -81,7 +81,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.12"
+APP_VERSION = "1.54.13"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -238,6 +238,24 @@ def _norm_name(s: str) -> str:
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", s)
 
 
+def _lcs_len(a: str, b: str) -> int:
+    """最长公共子串长度（名字都很短，DP 足够快）。"""
+    if len(a) > len(b):
+        a, b = b, a
+    best = 0
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        ai = a[i - 1]
+        for j in range(1, len(b) + 1):
+            if ai == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+                if cur[j] > best:
+                    best = cur[j]
+        prev = cur
+    return best
+
+
 def _anagram_key(s: str) -> str:
     """字符排序键；名字不足 10 个字符时返回空串（那种名字不参与词序匹配）。"""
     return "".join(sorted(s)) if len(s) >= 10 else ""
@@ -264,17 +282,20 @@ def _name_match_score(a: str, b: str, ka: str | None = None, kb: str | None = No
         if ka and kb and ka == kb:
             # 词序不同的同一名称（如 phrolovabloodyrose / bloodyrosephrolova）
             return 950
-    if shorter in longer:
-        # 包含但比例过低时继续走前缀规则，不能直接判 0
+    if len(shorter) >= 6 and shorter in longer:
+        # 包含但比例过低时继续走前缀规则，不能直接判 0；
+        # shorter 太短（mod / mod1 / new 这类泛名）不参与，否则会配到毫不相干的 Mod。
         ratio = len(shorter) / max(1, len(longer))
         if ratio >= 0.45:
             return 800 + min(len(shorter), 60)
-    # 长公共片段（>=10 字）也算同名：文件夹名常带作者前缀/后缀，
+    # 长公共片段也算同名：文件夹名常带作者前缀/后缀，
     # 如 Levi_AnnaDemonQ_Demo 对应 Anna: Demon Queen（公共段 annademonq）。
-    if len(shorter) >= 10:
-        for i in range(len(shorter) - 9):
-            if shorter[i:i + 10] in longer:
-                return 720 + min(len(shorter), 40)
+    # 要求公共段至少 10 字且覆盖较短名字的 60%，否则“只共享 nocturne 这类词”会误配。
+    if len(shorter) >= 10 and any(shorter[i:i + 10] in longer
+                                 for i in range(len(shorter) - 9)):
+        lcs = _lcs_len(shorter, longer)
+        if lcs >= 10 and lcs / len(shorter) >= 0.6:
+            return 720 + min(len(shorter), 40)
     p = 0
     for x, y in zip(shorter, longer):
         if x != y:

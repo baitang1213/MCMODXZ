@@ -1,7 +1,7 @@
 {
- "version": "1.54.12",
- "notes": "v1.54.12：下载与补预览加固——新增站点限流（429/503）识别：按 Retry-After 退避并自动把任务并发减半收敛，避免越限越猛；尾段下载更细分段、更快重连、换源不再清零多段进度；补预览支持长公共片段匹配（Levi_AnnaDemonQ_Demo ↔ Anna: Demon Queen），并把 png+ini+hlsl 的按键说明目录排除出 Mod 扫描。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.12/MODXZ-Setup-1.54.12.exe",
- "sha256": "96788e1ad2491a55d1ace6c089dff024ca9359c181e527a53398f675c9ebebba",
- "size": 22176116
+ "version": "1.54.13",
+ "notes": "v1.54.13：补预览匹配精度修正——「长公共片段」要求≥10 字且覆盖短名≥60%（修 Suoming-Crimson Nocturne 与 Claret 并列导致的未匹配）；「包含」规则要求短名≥6 字，避免 mod/mod1/mod2 这类泛名误配（修 mod_defa1 补错图）。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.13/MODXZ-Setup-1.54.13.exe",
+ "sha256": "3b65aa01674ea9abedf26241d5b454fd1006c29a4a70b835ce3016aa5bd9410d",
+ "size": 22177319
 }
