@@ -53,6 +53,35 @@ SEG_MIN_BYTES = 1 * 1024 * 1024   # 单段最小 1MB（再小就是建连开销�
 PER_CONN_SLOW = 200 * 1024
 
 
+def _retry_after_seconds(value, default: float = 3.0) -> float:
+    """解析 Retry-After（秒数）；没有/非法就用默认值。上限 120 秒，避免被离谱值挂死。"""
+    try:
+        v = float(str(value).strip())
+        if v >= 0:
+            return min(120.0, v)
+    except (TypeError, ValueError):
+        pass
+    return float(default)
+
+
+def _tail_timeouts(remaining: int) -> tuple[float, float]:
+    """尾段小剩量时缩短超时，让“卡住的段”更快重连；返回 (请求超时, 首字节超时)。"""
+    if remaining < 512 * 1024:
+        return 5.0, 5.0
+    if remaining < 2 * 1024 * 1024:
+        return 8.0, 8.0
+    return 20.0, float(FIRSTBYTE_TIMEOUT)
+
+
+def _tail_stall_limit(remaining: int) -> float:
+    """段级看门狗：剩得越少越快强关重连（站点常对个别区间直接不返数据）。"""
+    if remaining < 512 * 1024:
+        return 5.0
+    if remaining < 4 * 1024 * 1024:
+        return 10.0
+    return float(SEG_STALL_CLOSE)
+
+
 def _ema_rate(prev: float, raw: float, alpha: float = 0.4) -> float:
     """显示用速率指数平滑：GB 的 filecache 一阵一阵爆发，瞬时值会让「剩余时间」跳得离谱。"""
     return raw if prev <= 0 else prev * (1 - alpha) + raw * alpha
@@ -80,6 +109,13 @@ class _Cancelled(Exception):
 
 class _Stuck(Exception):
     pass
+
+
+class _RateLimited(Exception):
+    """站点返回 429/503：要求降并发并退避重试。"""
+    def __init__(self, retry_after: float = 0.0):
+        super().__init__("rate limited")
+        self.retry_after = float(retry_after or 0.0)
 
 
 class _Seg:
@@ -199,6 +235,9 @@ class DownloadManager:
         self._rl_lock = threading.Lock()
         self._rl_tokens = 0.0
         self._rl_last = time.time()
+        # 站点限流（429/503）计数与冷却：_note_rate_limited 累加，各任务据此收敛并发
+        self._rl_hits = 0
+        self._rl_until = 0.0
         if store is not None:
             try:
                 self._rate_limit_bps = max(0, int(store.get_meta("dl_rate_limit") or 0))
@@ -497,6 +536,13 @@ class DownloadManager:
         with self._rl_lock:
             self._rl_tokens = 0.0
             self._rl_last = time.time()
+
+    def _note_rate_limited(self, wait: float) -> None:
+        """记录一次站点限流：累加计数并延长冷却窗口（任务据此减半并发、暂停新增分段）。"""
+        with self.lock:
+            self._rl_hits += 1
+            self._rl_until = max(getattr(self, "_rl_until", 0.0),
+                                 time.time() + max(1.0, min(120.0, float(wait or 0.0))))
 
     def get_max_concurrent(self) -> int:
         return int(getattr(self, "_max_concurrent", 0) or 0)
@@ -1056,7 +1102,8 @@ class DownloadManager:
                         break
                     except Exception as ex:  # noqa: BLE001
                         e["error"] = f"{tag}·{via}：{ex}"[:200]
-                        e["done"] = 0
+                        if not e.get("tmp_dir"):
+                            e["done"] = 0      # 仅旧式单文件布局要归零；多段有 segplan，进度由它恢复
                         e["phase"] = "连接失败，尝试下一个源…"
                         continue
                 if finished or self._stopped(e):
@@ -1181,7 +1228,7 @@ class DownloadManager:
         else:
             max_segs = _max_segs_for(size, host_cap, False)
             n_start = max_segs
-        split_floor = (64 * 1024) if is_gb else SEG_MIN_NEXUS
+        split_floor = (64 * 1024) if is_gb else SEG_MIN_NEXUS   # GB：尾部可以拆到 64KB 一段
 
         # 原地写入：预分配最终大小的 payload，各段用 pwrite 写到自己的偏移。
         # 下完即成品 —— 省掉「分片再合并」的一次全量读写，磁盘占用也从 2× 降到 1×。
@@ -1208,6 +1255,10 @@ class DownloadManager:
             max_segs = max(max_segs, len([s for s in segs if s.remaining > 0]) or 1)
             e["phase"] = f"续传中（已完成 {resumed_done // 1024} KB）"
         else:
+            # 没有可用 segplan（新任务 / 尺寸变了）：这一轮确实从 0 开始，进度必须归零，
+            # 否则 _run 不再清零后会把上一次源残留的 done 显示成“已完成很多”。
+            with self.lock:
+                e["done"] = 0
             n_init = n_start         # 起步并发：GB 先按 1MB 段，慢了再动态切细
             seg_size = size // n_init
             segs = []
@@ -1232,6 +1283,8 @@ class DownloadManager:
         last_t = time.time()
         last_done = int(e.get("done") or 0)     # 续传时这里已经是已下载量：用 0 会把历史字节算进第一帧速率
         rate_ema = 0.0
+        rl_seen = self._rl_hits
+        throttle_until = 0.0
         stall_since = 0.0
         last_plan = 0.0
         try:
@@ -1246,10 +1299,14 @@ class DownloadManager:
                 # 段级看门狗：普通段 40 秒无进展才重连；尾段（剩余 <2MB）10 秒即重连，
                 # 避免最后几十 KB 卡在死连接上，表现成“100% 等很久再突然续传完成”。
                 for s in alive:
-                    stall_limit = 10 if s.remaining < 2 * 1024 * 1024 else SEG_STALL_CLOSE
+                    stall_limit = _tail_stall_limit(s.remaining)
                     if now - s.last_progress > stall_limit and s.resp is not None:
                         _safe_close(s.resp)
                         s.last_progress = now
+                if self._rl_hits != rl_seen:
+                    rl_seen = self._rl_hits
+                    max_segs = max(2, max_segs // 2)      # 越限越狠：立刻减半并发
+                    throttle_until = max(throttle_until, time.time() + 4.0)
                 with self.lock:
                     now_done = e["done"]
                 raw_rate = max(0.0, (now_done - last_done) / max(1e-6, now - last_t))
@@ -1264,9 +1321,10 @@ class DownloadManager:
                 last_t, last_done = now, now_done
                 per_conn = rate / max(1, len(alive))
                 big_rem = max(s.remaining for s in alive)
-                tail_case = len(alive) <= 16 and big_rem >= 128 * 1024
-                floor = 128 * 1024 if tail_case else split_floor
-                if (tail_case or (per_conn < PER_CONN_SLOW and big_rem >= floor)) \
+                tail_case = len(alive) <= 64 and big_rem >= 64 * 1024
+                floor = 64 * 1024 if tail_case else split_floor
+                if time.time() >= throttle_until and \
+                        (tail_case or (per_conn < PER_CONN_SLOW and big_rem >= floor)) \
                         and len(alive) < max_segs:
                     want = 8 if (tail_case or per_conn < 50 * 1024) else 2
                     for _ in range(want):
@@ -1331,12 +1389,25 @@ class DownloadManager:
                 return                      # 暂停/取消：线程安静退出
             before = seg.done
             try:
-                tail = seg.remaining < 2 * 1024 * 1024
+                if use_range:
+                    _rt, _fbt = _tail_timeouts(seg.remaining)
+                else:
+                    # 单线程模式断了就得从 0 重下，绝不能为了“尾段快重连”把慢连接误杀
+                    _rt, _fbt = 20.0, float(FIRSTBYTE_TIMEOUT)
                 self._seg_attempt(opener, e, url, seg, sp, use_range, inplace, chunk,
-                                  req_timeout=8 if tail else 20,
-                                  firstbyte_timeout=8 if tail else FIRSTBYTE_TIMEOUT)
+                                  req_timeout=_rt, firstbyte_timeout=_fbt)
             except _Cancelled:
                 return                      # 暂停/取消：线程安静退出，进度已落盘
+            except _RateLimited as rl:
+                # 站点限流：退避等待 + 通知管理器收敛并发；多段模式不因它死线程
+                wait = rl.retry_after or min(30.0, 2.0 * (fails + 1))
+                self._note_rate_limited(wait)
+                if not use_range:
+                    fails += 1
+                    if fails > max_retry:
+                        raise TimeoutError("被站点限流（429/503）")
+                time.sleep(min(60.0, wait))
+                continue
             except Exception:  # noqa: BLE001  断线/超时 → 从已下载字节续传重试
                 if not use_range:
                     # 无 Range 的重试会从字节 0 重新请求：必须清空临时文件并归零计数，
@@ -1441,6 +1512,10 @@ class DownloadManager:
                     watchdog.cancel()
         except _Stuck:
             raise TimeoutError(f"连接 {FIRSTBYTE_TIMEOUT} 秒无数据")
+        except urllib.error.HTTPError as he:
+            if he.code in (429, 503):
+                raise _RateLimited(_retry_after_seconds(he.headers.get("Retry-After"), 3.0)) from he
+            raise
         finally:
             watchdog.cancel()          # opener.open 就抛错时内层 finally 跑不到，这里兜底取消看门狗
             if fobj is not None:

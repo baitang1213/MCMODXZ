@@ -81,7 +81,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.07"
+APP_VERSION = "1.54.12"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -269,6 +269,12 @@ def _name_match_score(a: str, b: str, ka: str | None = None, kb: str | None = No
         ratio = len(shorter) / max(1, len(longer))
         if ratio >= 0.45:
             return 800 + min(len(shorter), 60)
+    # 长公共片段（>=10 字）也算同名：文件夹名常带作者前缀/后缀，
+    # 如 Levi_AnnaDemonQ_Demo 对应 Anna: Demon Queen（公共段 annademonq）。
+    if len(shorter) >= 10:
+        for i in range(len(shorter) - 9):
+            if shorter[i:i + 10] in longer:
+                return 720 + min(len(shorter), 40)
     p = 0
     for x, y in zip(shorter, longer):
         if x != y:
