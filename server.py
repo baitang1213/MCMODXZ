@@ -81,7 +81,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.05"
+APP_VERSION = "1.54.07"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -588,9 +588,10 @@ def _iter_missing_preview_dirs(root: str, stats: dict | None = None, should_stop
         has_solid = any(f.endswith(SOLID_MOD_EXTS) for f in low)
         has_archive = any(f.endswith(ARCHIVE_EXTS) for f in low)
         has_weak = any(f.endswith(WEAK_MOD_EXTS) for f in low)
+        # 只有「png + 1.ini + draw_2d.hlsl」的按键说明目录（Toggles Preview 之类）
+        # 不是 Mod：弱证据必须真带贴图/几何数据，单有 .ini 不算。
         weak_ok = has_weak and (
-            any(f.endswith(".ini") for f in low)
-            or (any(f.endswith(".hlsl") for f in low) and any(f.endswith(".buf") for f in low))
+            (any(f.endswith(".hlsl") for f in low) and any(f.endswith(".buf") for f in low))
             or sum(1 for f in low if f.endswith(".dds")) >= 2
         )
         # .dll/.asi/.lua 单凭自己不算 Mod：普通程序目录里到处都是（整盘扫会误判几十个）。

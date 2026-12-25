@@ -1,7 +1,7 @@
 {
- "version": "1.54.05",
- "notes": "v1.54.05：下载器专项修复与提速——修复首次「连接源失败」（/dl 下载页不再当首选源、挪到最后兜底）、首响应超时 6→20 秒；分段线程重试耗尽不再死掉、看门狗漏取消、resume 竞态；每个任务独立跑满 192 线程（不再按并发任务数均分预算）；自动线路测速探针改用真实文件候选；CD/HEAD 改名走 unique_target 防同名覆盖；自动探测线程增长的 growing 标志生效。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.05/MODXZ-Setup-1.54.05.exe",
- "sha256": "f8f7d21ee205e4d6e6d0a17b9f808b0ee409b02ca4d3a48f778f3313f1b830ad",
- "size": 22173162
+ "version": "1.54.07",
+ "notes": "v1.54.07：下载速率与补预览修正——速度/剩余时间改为指数平滑并修正续传首帧把历史字节算进 3 秒速率的假高速；补预览扫描不再把「png+ini+hlsl」的按键说明目录（Toggles Preview 之类）误判为 Mod；Og 类失败项可重试补上。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.07/MODXZ-Setup-1.54.07.exe",
+ "sha256": "3cc15dc25137768591446c2a22ac57b7517290d8b85ea9ff4150a1fff2ecde38",
+ "size": 22175330
 }

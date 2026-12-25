@@ -53,6 +53,11 @@ SEG_MIN_BYTES = 1 * 1024 * 1024   # 单段最小 1MB（再小就是建连开销�
 PER_CONN_SLOW = 200 * 1024
 
 
+def _ema_rate(prev: float, raw: float, alpha: float = 0.4) -> float:
+    """显示用速率指数平滑：GB 的 filecache 一阵一阵爆发，瞬时值会让「剩余时间」跳得离谱。"""
+    return raw if prev <= 0 else prev * (1 - alpha) + raw * alpha
+
+
 def _max_segs_for(size: int, host_cap: int, is_gb: bool) -> int:
     """按文件大小与站点连接上限算分段数：**每个任务独立跑满自己的 host_cap**。
     旧版把 256 的全局预算按并发任务数均分（3 个一起下只剩 85 线程）→ 三个一起慢。"""
@@ -1225,7 +1230,8 @@ class DownloadManager:
             spawn(seg)
 
         last_t = time.time()
-        last_done = 0
+        last_done = int(e.get("done") or 0)     # 续传时这里已经是已下载量：用 0 会把历史字节算进第一帧速率
+        rate_ema = 0.0
         stall_since = 0.0
         last_plan = 0.0
         try:
@@ -1246,7 +1252,9 @@ class DownloadManager:
                         s.last_progress = now
                 with self.lock:
                     now_done = e["done"]
-                rate = max(0.0, (now_done - last_done) / max(1e-6, now - last_t))
+                raw_rate = max(0.0, (now_done - last_done) / max(1e-6, now - last_t))
+                rate = _ema_rate(rate_ema, raw_rate)   # 显示/ETA 用平滑值，避免瞬时爆发把剩余时间算成几秒
+                rate_ema = rate
                 if now_done > last_done:
                     stall_since = 0.0
                 else:
