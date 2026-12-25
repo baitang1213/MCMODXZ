@@ -307,7 +307,7 @@ class TaskManager:
             alive = sum(1 for t in threads if t.is_alive())
             rate = (pages - last_pages) / max(0.1, time.time() - last_t)
             # 自动探测：每 4 秒评判——速率没有暴跌（<60%）就继续铺线程，真饱和才停止
-            if auto:
+            if auto and growing:
                 ticks_since_growth += 1
                 if alive < cap and q.unfinished_tasks > 0:
                     if ticks_since_growth >= 1:
@@ -533,7 +533,7 @@ class TaskManager:
             rate = (d["done"] - last_done) / max(0.1, time.time() - last_t)
             # 自动探测：每 3 秒评判——速率没有暴跌（<60%）就继续铺线程（明显提速一次加 2），
             # 只有加线程导致速率真饱和（暴跌）才停止
-            if auto:
+            if auto and growing:
                 ticks_since_growth += 1
                 if alive < cap and q.unfinished_tasks > 0:
                     if ticks_since_growth >= 1:

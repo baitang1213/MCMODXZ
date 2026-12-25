@@ -51,6 +51,14 @@ CHUNK_SLOW = 32768             # 慢速站点小块读：断流/看门狗更灵�
 CHUNK_FAST = 262144            # 快速站点大块读：少 syscall、少 GIL 争用
 SEG_MIN_BYTES = 1 * 1024 * 1024   # 单段最小 1MB（再小就是建连开销大于收益）
 PER_CONN_SLOW = 200 * 1024
+
+
+def _max_segs_for(size: int, host_cap: int, is_gb: bool) -> int:
+    """按文件大小与站点连接上限算分段数：**每个任务独立跑满自己的 host_cap**。
+    旧版把 256 的全局预算按并发任务数均分（3 个一起下只剩 85 线程）→ 三个一起慢。"""
+    if is_gb:
+        return max(2, min(host_cap, max(2, size // (128 * 1024))))
+    return max(2, min(host_cap, size // SEG_MIN_NEXUS))
 PROXY_MAX_SEGS = 32      # 走代理时的并发上限（实测代理聚合在 32 并发就接近饱和）
 MONITOR_EVERY = 3.0
 FIRSTBYTE_TIMEOUT = 25
@@ -716,13 +724,22 @@ class DownloadManager:
             if not e or e["state"] not in ("paused", "interrupted", "failed"):
                 return False
             old = self._runners.get(did)
-            e["state"] = "queued"
-            e["phase"] = "继续下载…"
-            e["error"] = ""
-            e["rate_bps"] = 0
         if old is not None and old.is_alive():
-            old.join(timeout=12)          # 等上一个线程真正退出，避免两个 _run 同时写分片
-        self._persist(e)
+            # 先把旧线程等退：此时 e 还是 paused → `_stopped(e)` 为真 → 它能看见并安静退出。
+            # 旧写法先把 state 置 queued 再 join → 旧线程看不到 stopped 继续跑（join 空等 12s，
+            # 这期间界面显示“排队中”、并发计数也不对）。
+            old.join(timeout=12)
+            if old.is_alive():
+                return False
+        with self.lock:
+            e2 = self.items.get(did)
+            if e2 is not e or e2["state"] not in ("paused", "interrupted", "failed"):
+                return False
+            e2["state"] = "queued"
+            e2["phase"] = "继续下载…"
+            e2["error"] = ""
+            e2["rate_bps"] = 0
+        self._persist(e2)
         self._kick_queue()
         return True
 
@@ -865,11 +882,11 @@ class DownloadManager:
                                   f"https://files.gamebanana.com/mods/{sfile}"))
             except Exception:  # noqa: BLE001
                 pass
-        # /dl/ 形式的下载页链接：猜出来的 files.gamebanana.com 地址几乎必 404，跳过省时间
-        if "/dl/" not in (e.get("url") or ""):
-            chain.append(("下载页链接", e["url"]))
-        else:
-            chain.insert(0, ("下载页链接", e["url"]))
+        # /dl/<id> 多数 302 到 gamebanana.com/mods/download/<id>（HTML 下载页，不是文件），
+        # 少数仍 302 直出文件（如 /dl/1827223 → filecache…rar）。
+        # 放第一位 → 第一轮必「返回的是网页而非文件」白等；删掉 → 少数能直出的也没了。
+        # 所以挪到最后当兜底：files 直链 / API 解析直链 先试。
+        chain.append(("下载页链接", e["url"]))
         seen, out = set(), []
         for tag, u in chain:
             if u and u not in seen:
@@ -877,8 +894,10 @@ class DownloadManager:
                 out.append((tag, u))
         return out
 
-    def _route_order(self, e: dict) -> list:
+    def _route_order(self, e: dict, probe_url: str | None = None) -> list:
         """返回 (标签, opener) 的尝试顺序。支持 meta dl_route=auto|direct|proxy。"""
+        # auto 实测探针要用「真实文件候选」的 URL：e["url"] 现在是 /dl/ 的 HTML 下载页，
+        # 拿它测速比的是网页（49KB HTML 也能过 16KB 门槛）→ 会选错线路。
         _sh = _StrictHostRedirect(e.get("strict_hosts") or ()) if e.get("strict_hosts") else None
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}), *([_sh] if _sh else []))
         # 代理地址：优先用户自定义，其次系统代理（Clash/V2Ray 等）；都没有则为空
@@ -908,11 +927,12 @@ class DownloadManager:
             return [("直连", direct)]
         # auto：两条线路各取 64KB 实测，谁快用谁（HEAD 探测不可靠：直连能握手但 GET 被限速）
         res = []
+        probe_u = probe_url or e.get("url") or ""
         for tag, op in (("直连", direct), ("代理", proxied)):
             t0 = time.time()
             try:
                 h = {"User-Agent": UA, "Range": "bytes=0-65535"}
-                with op.open(urllib.request.Request(e["url"], headers=h), timeout=6) as r:
+                with op.open(urllib.request.Request(probe_u, headers=h), timeout=6) as r:
                     n = 0
                     while n < 65536:
                         b = r.read(16384)
@@ -989,8 +1009,13 @@ class DownloadManager:
                                     new_name += ext
                             if new_name and new_name != e["name"]:
                                 old_path = Path(e["path"])
-                                e["name"] = new_name
-                                e["path"] = str(old_path.parent / new_name)
+                                # 同 CD 改名：也要 unique_target，不能同名覆盖下载目录里已有的文件
+                                with self.lock:
+                                    used = {str(x.get("path") or "").lower()
+                                            for x in self.items.values() if x.get("id") != did}
+                                nn, tgt = unique_target(old_path.parent, new_name, used)
+                                e["name"] = nn
+                                e["path"] = str(tgt)
                                 e["orig_path"] = e["path"]
                         e["phase"] = "排队中"
                         break
@@ -1001,7 +1026,7 @@ class DownloadManager:
             part = self._payload_path(e)
             chain = self._build_chain(e)
             finished = False
-            _order = self._route_order(e)      # 每条链路复用同一探测结果，避免反复白等
+            _order = self._route_order(e, chain[0][1] if chain else None)   # 每条链路复用同一探测结果；探针用真实文件候选
             for tag, url in chain:
                 attempts = _order
                 for via, opener in attempts:
@@ -1057,7 +1082,7 @@ class DownloadManager:
 
     def _download_with(self, opener, e: dict, part: Path, url: str, via: str = "") -> None:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with opener.open(req, timeout=6) as r:
+        with opener.open(req, timeout=20) as r:   # 6s 太短：跨境握手常 >6s，会把好源误判成「连接失败」
             self._reg(e["id"], r)
             try:
                 cd = r.headers.get("Content-Disposition") or ""
@@ -1065,8 +1090,13 @@ class DownloadManager:
                 if raw_name:
                     new_name = safe_name(raw_name)
                     if new_name != Path(e["path"]).name:
-                        e["path"] = str(Path(e["path"]).parent / new_name)
-                        e["name"] = new_name
+                        # 按 CD 文件名改名时也要过 unique_target：否则同名会把下载目录里已有文件默默覆盖
+                        with self.lock:
+                            used = {str(x.get("path") or "").lower()
+                                    for x in self.items.values() if x.get("id") != e.get("id")}
+                        nn, tgt = unique_target(Path(e["path"]).parent, new_name, used)
+                        e["path"] = str(tgt)
+                        e["name"] = nn
                         # 注意：临时落点固定在任务临时目录（payload），改名不影响分片路径
                 ct = (r.headers.get("Content-Type") or "").lower()
                 if "html" in ct:
@@ -1136,18 +1166,15 @@ class DownloadManager:
         if via == "代理":
             host_cap = min(host_cap, PROXY_MAX_SEGS)   # 代理带宽是瓶颈，开太多连接只会互相挤
         chunk_sz = CHUNK_SLOW if is_gb else CHUNK_FAST
-        with self.lock:
-            active = sum(1 for x in self.items.values() if x.get("state") == "downloading")
-        min_seg = SEG_MIN_GB if is_gb else SEG_MIN_NEXUS
-        budget = max(16, SEG_BUDGET // max(1, active))
-        # GB 起步按 1MB 一段（约 size/1MB 个），但允许慢连接时动态切到 256KB，最多到 host_cap
+        # 每个任务都跑满自己的 host_cap —— 不再按 active 任务数均分 256 的全局预算
+        # （3 任务均分只剩 85 线程 → 三个一起慢）。GB 单连接限速，吞吐≈并发数线性。
         if is_gb:
             # 实测：GB 聚合吞吐随并发近似线性（8→0.25、24→0.59、64→1.25 MB/s），
             # 所以按 ~128KB 一段直接铺满并发，小文件也能吃满连接数
-            max_segs = max(2, min(host_cap, budget, max(2, size // (128 * 1024))))
+            max_segs = _max_segs_for(size, host_cap, True)
             n_start = max_segs
         else:
-            max_segs = max(2, min(host_cap, size // min_seg, budget))
+            max_segs = _max_segs_for(size, host_cap, False)
             n_start = max_segs
         split_floor = (64 * 1024) if is_gb else SEG_MIN_NEXUS
 
@@ -1317,7 +1344,13 @@ class DownloadManager:
                     seg.last_progress = time.time()
                 fails += 1
                 if fails > max_retry:
-                    raise
+                    if not use_range:
+                        raise          # 单线程模式是同步调用：交给 _run 换源/判失败，不能在这里空转
+                    # 多段线程不能 raise 死掉：该段剩余数据没人接手，主循环还把它算在 alive 里。
+                    # 清零计数 + 长退避继续重试；全段 45s 无进展由主循环的 STALL_ABORT 兜底。
+                    fails = 0
+                    time.sleep(5.0)
+                    continue
                 time.sleep(1.0)
                 continue
             if not use_range or seg.remaining <= 0:
@@ -1327,7 +1360,11 @@ class DownloadManager:
                 continue
             fails += 1                      # 一个字节都没拿到 → 计一次失败
             if fails > max_retry:
-                raise TimeoutError("分段长时间无数据")
+                if not use_range:
+                    raise TimeoutError("分段长时间无数据")
+                fails = 0
+                time.sleep(5.0)
+                continue
             time.sleep(1.0)
 
     def _seg_attempt(self, opener, e: dict, url: str, seg: _Seg, sp: Path,
@@ -1397,6 +1434,7 @@ class DownloadManager:
         except _Stuck:
             raise TimeoutError(f"连接 {FIRSTBYTE_TIMEOUT} 秒无数据")
         finally:
+            watchdog.cancel()          # opener.open 就抛错时内层 finally 跑不到，这里兜底取消看门狗
             if fobj is not None:
                 try:
                     fobj.close()

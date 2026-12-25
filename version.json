@@ -1,7 +1,7 @@
 {
- "version": "1.53.96",
- "notes": "v1.53.96：健壮性与体验加固——非法参数（超大整数、Infinity/NaN、空 ids、NUL、scope）与损坏 JSON 数据不再 500；安装/卸载目录安全校验与卸载前优雅停实例；下载目录非法字符、下载记录字段、文件名解码修正；收藏列表分页、常驻轮询、下载方式弹窗 Esc、导出筛选参数、备用链接白名单；翻译半截缓存、角色中文名负缓存、模序搜索转义等。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.53.96/MODXZ-Setup-1.53.96.exe",
- "sha256": "b010217be4bca793ff071cf27c38236e5c543bd630ca7ef3c2bedfcc15d1c498",
- "size": 22172237
+ "version": "1.54.05",
+ "notes": "v1.54.05：下载器专项修复与提速——修复首次「连接源失败」（/dl 下载页不再当首选源、挪到最后兜底）、首响应超时 6→20 秒；分段线程重试耗尽不再死掉、看门狗漏取消、resume 竞态；每个任务独立跑满 192 线程（不再按并发任务数均分预算）；自动线路测速探针改用真实文件候选；CD/HEAD 改名走 unique_target 防同名覆盖；自动探测线程增长的 growing 标志生效。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.05/MODXZ-Setup-1.54.05.exe",
+ "sha256": "f8f7d21ee205e4d6e6d0a17b9f808b0ee409b02ca4d3a48f778f3313f1b830ad",
+ "size": 22173162
 }
