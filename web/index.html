@@ -2003,6 +2003,7 @@ function taskText(t) {
   const extra = [];
   if (t.state === "running" && t.eta_seconds != null) extra.push("预计剩余 " + fmtDur(t.eta_seconds));
   if (t.state === "running" && t.rate) extra.push(`速率 ${t.rate} 个/秒`);
+  if (t.queued) extra.push(`排队 ${t.queued} 个任务`);
   return `${t.label}：${base}` + (extra.length ? " · " + extra.join(" · ") : "");
 }
 

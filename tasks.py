@@ -32,6 +32,8 @@ class TaskManager:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # 排队：已有任务在跑时，新任务进队，等当前任务结束后自动接着跑
+        self._queue: list[tuple[str, str, object]] = []
         self._task: dict = {"state": "idle", "message": "", "total": 0, "done": 0,
                             "ok": 0, "fail": 0, "kind": "", "label": "", "started_at": 0}
 
@@ -39,6 +41,7 @@ class TaskManager:
     def status(self) -> dict:
         with self._lock:
             t = dict(self._task)
+            t["queued"] = len(self._queue)
         if t.get("state") == "running":
             elapsed = max(0.001, time.time() - t["started_at"])
             done = int(t.get("done") or 0)
@@ -70,16 +73,37 @@ class TaskManager:
         with self._lock:
             self._task.update(kw)
 
-    def _start(self, kind: str, label: str, worker) -> None:
+    def _begin(self, kind: str, label: str, worker) -> None:
         with self._lock:
-            if self._task.get("state") == "running":
-                raise TaskBusy("已有任务在运行，请先等待完成或点击停止")
             self._task = {"state": "running", "kind": kind, "label": label,
                           "total": 0, "done": 0, "ok": 0, "fail": 0,
                           "started_at": time.time(), "message": "准备中…", "current": ""}
         self._stop.clear()
         self._thread = threading.Thread(target=self._guard, args=(worker,), daemon=True)
         self._thread.start()
+
+    def _start(self, kind: str, label: str, worker) -> bool:
+        """启动任务；已有任务在跑时进队排队（返回 False 表示已排队）。"""
+        with self._lock:
+            if self._task.get("state") == "running":
+                self._queue.append((kind, label, worker))
+                return False
+        self._begin(kind, label, worker)
+        return True
+
+    def queued(self) -> int:
+        with self._lock:
+            return len(self._queue)
+
+    def _start_next(self) -> bool:
+        with self._lock:
+            if self._task.get("state") == "running":
+                return False
+            if not self._queue:
+                return False
+            kind, label, worker = self._queue.pop(0)
+        self._begin(kind, label, worker)
+        return True
 
     def _guard(self, worker) -> None:
         try:
@@ -97,11 +121,14 @@ class TaskManager:
         finally:
             self._set(finished_at=time.time())
             self._stop.clear()
+            self._start_next()          # 有排队任务就自动接着跑
 
     def stop(self) -> None:
         if self._task.get("state") == "running":
             self._stop.set()
             self._set(message="正在停止…")
+        with self._lock:
+            self._queue.clear()         # 「停止」也清掉排队中的任务
 
     # ------------------------------------------------------------------ 任务
     def start_sync(self, game: str = "wuwa") -> None:
@@ -161,6 +188,50 @@ class TaskManager:
                 extra = f"，其中 {latest} 个已是最新" if latest else ""
                 self._set(total=len(games), done=len(games), ok=ok, fail=fail,
                           message=f"所选游戏同步完成：成功 {ok}/{len(games)}" + (f"，失败 {fail}" if fail else "") + extra)
+
+    def start_daily_sync(self, gb_games: list[str], nx_games: list[str]) -> None:
+        """每日自动同步：所选游戏的 Mod 列表 + Nexus 列表全部并行（不再一游戏一等）。"""
+        gb = [g for g in (gb_games or []) if g in GAME_IDS]
+        nx = [g for g in (nx_games or []) if g in GAME_DOMAINS]
+        if not gb and not nx:
+            return
+        self._start("daily_sync", "每日自动同步（全部游戏并行）",
+                    lambda: self._daily_sync_worker(gb, nx))
+
+    def _daily_sync_worker(self, gb: list[str], nx: list[str]) -> None:
+        subs: list[tuple[str, "TaskManager"]] = []
+        for g in gb:
+            t = TaskManager(self.store,
+                            GameBananaClient(min_interval=self.client.min_interval),
+                            self.nexus_factory)
+            t.start_sync(g)
+            subs.append((f"{GAME_LABELS.get(g, g)} Mod", t))
+        for g in nx:
+            t = TaskManager(self.store, self.client, self.nexus_factory)
+            t.start_nexus_sync(g)
+            subs.append((f"{GAME_LABELS.get(g, g)} Nexus", t))
+        while True:
+            if self._stop.is_set():
+                for _, t in subs:
+                    t.stop()
+            states = [(lab, t.status()) for lab, t in subs]
+            total = sum(int(st.get("total") or 0) for _, st in states)
+            done = sum(int(st.get("done") or 0) for _, st in states)
+            parts = []
+            for lab, st in states:
+                item = f"{lab} {int(st.get('done') or 0)}/{int(st.get('total') or 0)}"
+                if st.get("pages_total") and int(st.get("done") or 0) < int(st.get("total") or 0):
+                    item += f"（页 {int(st.get('pages_done') or 0)}/{int(st.get('pages_total') or 0)}）"
+                parts.append(item)
+            self._set(total=total, done=done, message="每日自动同步中：" + " · ".join(parts))
+            if all(st.get("state") != "running" for _, st in states):
+                break
+            time.sleep(1)
+        ok = sum(1 for _, st in states if st.get("state") == "done")
+        fail = len(states) - ok
+        if not self._stop.is_set():
+            self._set(total=len(states), done=len(states), ok=ok, fail=fail,
+                      message=f"每日自动同步完成：成功 {ok}/{len(states)}" + (f"，失败 {fail}" if fail else ""))
 
     def start_links_all(self, ids_by_game: dict[str, list[int]]) -> None:
         """全部游戏的 GameBanana 下载链接同时并行抓取（每游戏一个子 TaskManager）。"""

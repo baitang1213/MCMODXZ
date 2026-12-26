@@ -566,17 +566,24 @@ def main() -> int:
     if (not args.no_auto_sync) and (store.get_meta("auto_sync_daily") or "1") == "1":
         def _auto_sync():
             time.sleep(2.5)   # 等界面就绪后再启动
-            for kind, game in daily_auto_sync_plan(store):
+            plan = daily_auto_sync_plan(store)
+            gb_games = [g for k, g in plan if k == "gb"]
+            nx_games = [g for k, g in plan if k == "nexus"]
+            if not gb_games and not nx_games:
+                print("[i] 每日自动同步：今天都同步过了，跳过")
+                return
+            try:
+                # 所有游戏（Mod 列表 + Nexus 列表）一起并行，不再一个接一个等
+                tasks.start_daily_sync(gb_games, nx_games)
+                print(f"[i] 每日自动同步：{len(gb_games)} 个游戏的 Mod 列表 + "
+                      f"{len(nx_games)} 个游戏的 Nexus 列表并行更新"
+                      f"（Mod：{', '.join(gb_games) or '-'}；Nexus：{', '.join(nx_games) or '-'}）")
+            except Exception as e:  # noqa: BLE001
+                print(f"[i] 每日自动同步跳过：{e}")
+            else:
                 while tasks.status().get("state") == "running":
                     time.sleep(1)
-                try:
-                    if kind == "nexus":
-                        tasks.start_nexus_sync(game)
-                    else:
-                        tasks.start_sync(game)
-                    print(f"[i] 每日自动同步：{game} {'Nexus' if kind == 'nexus' else 'Mod'} 列表已开始更新")
-                except Exception as e:  # noqa: BLE001
-                    print(f"[i] 每日自动同步跳过 {game}：{e}")
+                print("[i] 每日自动同步完成")
         threading.Thread(target=_auto_sync, daemon=True, name="daily-auto-sync").start()
 
     try:

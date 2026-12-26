@@ -1,7 +1,7 @@
 {
- "version": "1.54.16",
- "notes": "v1.54.16：修复切换游戏不恢复各自数据源的问题——之前只要当前停在「模序」，切到任何游戏都会被钉在模序；现在按每个游戏自己的记忆恢复（gb/nexus/模序），没记忆过默认回 gb。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.16/MODXZ-Setup-1.54.16.exe",
- "sha256": "b938037e84f94bcecff10de7872bd684591dca704ef63ba3126ce054adec2388",
- "size": 22176654
+ "version": "1.54.18",
+ "notes": "v1.54.18：任务排队与每日同步并行——有任务在跑时新任务自动排队（不再报「已有任务在运行」），当前结束后按顺序自动接着跑；每日自动同步改为所有游戏的 Mod 列表 + Nexus 列表一次性并行。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.18/MODXZ-Setup-1.54.18.exe",
+ "sha256": "996b848712b0e2bce31538a0d760dcbaf88e85a4edc83619a7a45ed6bbc94a57",
+ "size": 22180097
 }
