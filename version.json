@@ -1,7 +1,7 @@
 {
- "version": "1.54.13",
- "notes": "v1.54.13：补预览匹配精度修正——「长公共片段」要求≥10 字且覆盖短名≥60%（修 Suoming-Crimson Nocturne 与 Claret 并列导致的未匹配）；「包含」规则要求短名≥6 字，避免 mod/mod1/mod2 这类泛名误配（修 mod_defa1 补错图）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.13/MODXZ-Setup-1.54.13.exe",
- "sha256": "3b65aa01674ea9abedf26241d5b454fd1006c29a4a70b835ce3016aa5bd9410d",
- "size": 22177319
+ "version": "1.54.15",
+ "notes": "v1.54.15：修复新同步 Mod 首帧缩略图不显示（图床防盗链）——缩略图未命中时改由服务端带正确 Referer 同步抓取并直接返回，不再 302 交给浏览器；前端图片加载失败自动重试一次，无需手动 F5。另修回补预览扫描对 .ib 几何目录的识别。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.15/MODXZ-Setup-1.54.15.exe",
+ "sha256": "d8d981b861ab36a4c52d63b88d55df67d6b44b9c92b2c2c1d5298f6281c9ceea",
+ "size": 22177224
 }

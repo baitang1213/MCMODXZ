@@ -2254,12 +2254,26 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-/* 图片加载失败时回退到存储地址（个别图可能缺少轻量档） */
+/* 图片加载失败时回退到存储地址（个别图可能缺少轻量档）；新 Mod 首帧再自动重试一次 */
 document.addEventListener("error", (e) => {
   const el = e.target;
-  if (el && el.tagName === "IMG" && el.dataset && el.dataset.fallback &&
-      el.getAttribute("src") !== el.dataset.fallback) {
+  if (!el || el.tagName !== "IMG" || !el.dataset) return;
+  if (el.dataset.fallback && el.getAttribute("src") !== el.dataset.fallback) {
     el.src = el.dataset.fallback;
+    return;
+  }
+  // 刚同步进来的 Mod 可能赶上缩略图后台抓取还没完成：1.2 秒后自动重试，不用手动 F5
+  if (el.dataset.thumb && !el.dataset.retry1) {
+    el.dataset.retry1 = "1";
+    const src = el.getAttribute("src") || "";
+    setTimeout(() => {
+      try {
+        const u = new URL(src, location.href);
+        u.searchParams.set("r", "1");
+        u.searchParams.set("_", String(Date.now()));
+        el.src = u.toString();
+      } catch (_) { el.src = src; }
+    }, 1200);
   }
 }, true);
 
