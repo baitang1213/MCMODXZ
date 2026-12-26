@@ -1,7 +1,7 @@
 {
- "version": "1.54.15",
- "notes": "v1.54.15：修复新同步 Mod 首帧缩略图不显示（图床防盗链）——缩略图未命中时改由服务端带正确 Referer 同步抓取并直接返回，不再 302 交给浏览器；前端图片加载失败自动重试一次，无需手动 F5。另修回补预览扫描对 .ib 几何目录的识别。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.15/MODXZ-Setup-1.54.15.exe",
- "sha256": "d8d981b861ab36a4c52d63b88d55df67d6b44b9c92b2c2c1d5298f6281c9ceea",
- "size": 22177224
+ "version": "1.54.16",
+ "notes": "v1.54.16：修复切换游戏不恢复各自数据源的问题——之前只要当前停在「模序」，切到任何游戏都会被钉在模序；现在按每个游戏自己的记忆恢复（gb/nexus/模序），没记忆过默认回 gb。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.16/MODXZ-Setup-1.54.16.exe",
+ "sha256": "b938037e84f94bcecff10de7872bd684591dca704ef63ba3126ce054adec2388",
+ "size": 22176654
 }

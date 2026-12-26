@@ -1168,7 +1168,10 @@ function applyGameMemoryUI(g) {
   S.rated = typeof gb.rated === "string" && gb.rated ? gb.rated : "all";
   S.fetched = typeof gb.fetched === "string" && gb.fetched ? gb.fetched : "all";
   S.fmt = typeof gb.fmt === "string" ? gb.fmt : "";
-  if (SRC === "modulus") SRC = "modulus"; else SRC = (m.src === "nexus" && !!NEXUS_DOMAINS[g]) ? "nexus" : "gb";
+  // 每个游戏记住自己上次看的来源（gb / nexus / modulus），切换游戏要恢复它自己的；
+  // 旧写法在当前是 modulus 时强制所有游戏都留在 modulus，等于“没记住”。
+  SRC = (m.src === "modulus") ? "modulus"
+      : (m.src === "nexus" && !!NEXUS_DOMAINS[g]) ? "nexus" : "gb";
   S.page = Math.max(1, parseInt(m.gbPage || 1, 10) || 1);
   NX.page = Math.max(1, parseInt(m.nxPage || 1, 10) || 1);
   MD.page = Math.max(1, parseInt(m.mdPage || 1, 10) || 1);
