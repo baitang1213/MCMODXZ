@@ -1,7 +1,7 @@
 {
- "version": "1.54.18",
- "notes": "v1.54.18：任务排队与每日同步并行——有任务在跑时新任务自动排队（不再报「已有任务在运行」），当前结束后按顺序自动接着跑；每日自动同步改为所有游戏的 Mod 列表 + Nexus 列表一次性并行。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.18/MODXZ-Setup-1.54.18.exe",
- "sha256": "996b848712b0e2bce31538a0d760dcbaf88e85a4edc83619a7a45ed6bbc94a57",
- "size": 22180097
+ "version": "1.54.20",
+ "notes": "v1.54.20：修复无代理环境缩略图加载不出来——卡片图从 530 降到 220（直连也能几秒出图）；有系统代理时服务端代理抓图，无代理时直接 302 让浏览器取小图；启动预热改 220，失败负缓存 300s→60s。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.20/MODXZ-Setup-1.54.20.exe",
+ "sha256": "8a43f48c4b6b7c9d07cb094fb5119efc6da84afb5908f4d29f8e121a0291f23a",
+ "size": 22178966
 }

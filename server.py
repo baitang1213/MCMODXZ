@@ -81,10 +81,15 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.18"
+APP_VERSION = "1.54.20"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
+# 缩略图首帧是否由服务端同步抓取：有系统代理时图床快（1~2 秒），
+# 没代理时直连 530 图要 30 秒以上，只能 302 让浏览器取小尺寸图。
+_HAS_SYSTEM_PROXY = bool(urllib.request.getproxies())
+
+
 UPDATE_MANIFEST_DEFAULT = "https://gitee.com/white-sugar21/white-sugar-21/raw/master/version.json"
 UPDATE_MANIFEST_CANDIDATES = [
     "https://gitee.com/white-sugar21/white-sugar-21/raw/master/version.json",
@@ -2520,11 +2525,11 @@ def make_handler(ctx: AppContext):
             if not url:
                 return self._json({"error": "该 mod 没有缩略图"}, 404)
             data = ctx.thumbs.get(int(mid), url) if ctx.thumbs else None
-            if not data and ctx.thumbs:
+            if not data and ctx.thumbs and _HAS_SYSTEM_PROXY:
                 # 不要 302 让浏览器直连图床：GameBanana 图片带防盗链，浏览器 Referer 是
                 # 127.0.0.1 会被拒 → 新 Mod 首帧“加载不出来”，等后台预热后 F5 才正常。
                 # 这里由服务端带正确 Referer 同步抓一次（最多 5 秒），直接回图。
-                data = ctx.thumbs.fetch_now(int(mid), url, [url], timeout=5.0)
+                data = ctx.thumbs.fetch_now(int(mid), url, [url], timeout=8.0)
             if data:
                 self.send_response(200)
                 self.send_header("Content-Type", image_mime(data) or "image/jpeg")

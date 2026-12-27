@@ -384,9 +384,8 @@ def open_app_window(url: str, base: Path) -> bool:
 def _warm_thumbs(thumbs, store, batch: int = 60) -> None:
     """启动后全量预热缩略图（限速后台跑，连接复用提速见 thumb_cache._fetch）。
 
-    100 档（6.5KB，列表页）此前已跑完并预置进安装包；本轮预热 **530 档**
-    （65KB，简介预览图高清源）。keep-alive 复用下 10 并发约 1.5~2 张/秒，
-    3055 张 ≈ 25-35 分钟，约 200MB 磁盘。队列堆积时暂停，避免抢占前台带宽。
+    列表页卡片用 **220 档**（25KB）：直连用户也能在几秒内出图，代理用户更快；
+    530/原图只在点开大图时按需取，不在启动时全量预热。
     """
     try:
         rows = store._conn().execute(
@@ -394,7 +393,7 @@ def _warm_thumbs(thumbs, store, batch: int = 60) -> None:
             "ORDER BY COALESCE(updated_ts, 0) DESC").fetchall()
         buf = []
         for mid, url in rows:
-            buf.append((mid, size_url(url, 530)))
+            buf.append((mid, size_url(url, 220)))
             if len(buf) >= batch:
                 thumbs.enqueue(buf)
                 buf = []

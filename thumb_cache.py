@@ -40,6 +40,10 @@ IMAGE_HOSTS = {
 MAX_REDIRECTS = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
+# 走系统代理抓图（与下载器/列表一致）：GB 图床直连常被限速到几乎不动，
+# 而 http.client 裸连没有代理时会卡在 read 上几十秒，导致“图片加载不出来”。
+_IMG_OPENER = urllib.request.build_opener()
+
 
 def image_mime(data: bytes) -> str:
     """从图片内容识别 MIME；HTML/JSON 错误页返回空串。"""
@@ -214,49 +218,24 @@ class ThumbCache:
     @staticmethod
     def _fetch(url: str, conns: dict, timeout: float, deadline: float | None = None,
                attempts: int = 3) -> bytes | None:
-        """按 host 复用 TLS 连接下载单张图；逐跳校验 HTTPS + 主机白名单。"""
-        current = str(url or "")
+        """抓单张图。走系统代理（urllib opener）：http.client 直连图床会卡死几十秒。"""
         for attempt in range(max(1, int(attempts))):
-            hop = 0
-            retry_outer = False
-            while True:
-                if not _valid_image_url(current):
-                    return None
-                p = urllib.parse.urlsplit(current)
-                host = (p.hostname or "").lower()
-                path = p.path + (("?" + p.query) if p.query else "")
-                conn = conns.get(host)
-                try:
-                    if conn is None:
-                        conn = http.client.HTTPSConnection(host, timeout=timeout)
-                        conns[host] = conn
-                    conn.request("GET", path, headers={
-                        "User-Agent": USER_AGENT, "Connection": "keep-alive",
-                        "Accept": ACCEPT_IMAGE})
-                    resp = conn.getresponse()
-                    if resp.status in (301, 302, 303, 307, 308):
-                        loc = resp.getheader("Location") or ""
-                        try:
-                            resp.read()
-                        except Exception:  # noqa: BLE001
-                            pass
-                        if not loc or hop >= MAX_REDIRECTS:
-                            return None
-                        nxt = urllib.parse.urljoin(current, loc)
-                        if not _valid_image_url(nxt):
-                            return None
-                        current = nxt
-                        hop += 1
-                        continue
-                    if resp.status != 200:
-                        raise OSError(f"HTTP {resp.status}")
-                    cl = resp.getheader("Content-Length")
+            if not _valid_image_url(url):
+                return None
+            try:
+                req = urllib.request.Request(
+                    url, headers={"User-Agent": USER_AGENT, "Accept": ACCEPT_IMAGE})
+                with _IMG_OPENER.open(req, timeout=timeout) as r:
+                    final = r.geturl() or url
+                    if not _valid_image_url(final):
+                        return None
+                    cl = r.headers.get("Content-Length")
                     if cl and str(cl).isdigit() and int(cl) > MAX_IMAGE_BYTES:
                         raise OSError("image too large")
-                    chunks = []
+                    chunks: list[bytes] = []
                     total = 0
                     while True:
-                        chunk = resp.read(64 * 1024)
+                        chunk = r.read(64 * 1024)
                         if not chunk:
                             break
                         total += len(chunk)
@@ -265,21 +244,13 @@ class ThumbCache:
                         chunks.append(chunk)
                         if deadline and time.time() > deadline:
                             raise TimeoutError("exceeds per-task deadline")
-                    data = b"".join(chunks)
-                    if not image_mime(data):
-                        raise OSError("response is not an image")
-                    return data
-                except Exception:               # noqa: BLE001
-                    try:
-                        if conn is not None:
-                            conn.close()
-                    except Exception:           # noqa: BLE001
-                        pass
-                    conns.pop(host, None)
-                    retry_outer = True
-                    break
-            if retry_outer and attempt + 1 < max(1, int(attempts)):
-                time.sleep(0.4 * (attempt + 1))
+                data = b"".join(chunks)
+                if not image_mime(data):
+                    raise OSError("response is not an image")
+                return data
+            except Exception:  # noqa: BLE001  换下一次重试
+                if attempt + 1 < max(1, int(attempts)):
+                    time.sleep(0.4 * (attempt + 1))
         return None
 
     def _is_bad(self, url: str) -> bool:
@@ -295,7 +266,7 @@ class ThumbCache:
                 self._key_locks[k] = lk
             return lk
 
-    def _mark_bad(self, url: str, seconds: float = 300) -> None:
+    def _mark_bad(self, url: str, seconds: float = 60) -> None:
         with self._lock:
             self._bad_until[url] = time.time() + seconds
 
