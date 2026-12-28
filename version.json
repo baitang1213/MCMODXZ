@@ -1,7 +1,7 @@
 {
- "version": "1.54.20",
- "notes": "v1.54.20：修复无代理环境缩略图加载不出来——卡片图从 530 降到 220（直连也能几秒出图）；有系统代理时服务端代理抓图，无代理时直接 302 让浏览器取小图；启动预热改 220，失败负缓存 300s→60s。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.20/MODXZ-Setup-1.54.20.exe",
- "sha256": "8a43f48c4b6b7c9d07cb094fb5119efc6da84afb5908f4d29f8e121a0291f23a",
- "size": 22178966
+ "version": "1.54.21",
+ "notes": "v1.54.21：补预览支持“目录/包内文件名签名词”兜底匹配——目录名太泛（如 lingerie）时，用 pak 文件名里的作者词（Zankou_Lingerie_Nighty_P → Zankou Lingerie Outfit）唯一匹配，避免因候选并列而补不到。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.21/MODXZ-Setup-1.54.21.exe",
+ "sha256": "6cc6c61b80eacee3f83866c9afbccf6afaa2ab1e3fea353b561b95cacdb58d4d",
+ "size": 22180406
 }

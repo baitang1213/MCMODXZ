@@ -81,7 +81,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.20"
+APP_VERSION = "1.54.21"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -310,6 +310,50 @@ def _name_match_score(a: str, b: str, ka: str | None = None, kb: str | None = No
         # 满足前缀规则就应能过 700 门槛；否则规则实际会退化成“前缀 25 字符”
         return 700 + min(p, 40) * 2
     return 0
+
+
+_WORD_STOP = {
+    "mod", "mods", "pak", "paks", "sig", "ucas", "utoc", "json", "ini", "txt", "png", "jpg",
+    "jpeg", "bmp", "webp", "gif", "preview", "main", "content", "data", "textures", "meshes",
+    "material", "materials", "blueprint", "blueprints", "files", "readme", "disabled", "default",
+    "tags", "qaqm", "dx12",
+}
+
+
+def _name_words(text: str) -> set:
+    """把名字/文件名拆成有区分度的词（≥4 字符，去通用词）。"""
+    out = set()
+    for w in re.split(r"[^0-9a-z\u4e00-\u9fff]+", str(text or "").lower()):
+        if len(w) >= 4 and w not in _WORD_STOP:
+            out.add(w)
+    return out
+
+
+def _dir_signature_words(d: str) -> set:
+    """候选目录的“签名词”：目录名 + 本层与一层子目录里的文件名（pak 名常含作者/Mod 名）。"""
+    words = _name_words(os.path.basename(d.rstrip("/\\")))
+    try:
+        base = Path(d)
+        for f in base.iterdir():
+            if f.is_file():
+                words |= _name_words(f.stem)
+            elif f.is_dir():
+                for sub in list(f.iterdir())[:40]:
+                    if sub.is_file():
+                        words |= _name_words(sub.stem)
+    except OSError:
+        pass
+    return words
+
+
+def _score_word_overlap(a: set, b: set) -> int:
+    """共享词打分：至少 2 个词、且最长共享词 ≥6 字符才算数；返回共享词长度之和。"""
+    shared = (a or set()) & (b or set())
+    if len(shared) < 2:
+        return 0
+    if max(len(w) for w in shared) < 6:
+        return 0
+    return sum(len(w) for w in shared)
 
 
 def _pick_preview_match(scored: list, parent_scored: list):
@@ -864,6 +908,7 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
             # 自动匹配时同名 Mod 可能横跨多个游戏而并列；用本目录里“名字唯一归属某游戏”
             # 的文件夹投票，形成明确多数时用作消歧依据（没有明确多数就仍算未匹配）。
             prefer = _preferred_game(dirs, name_games)
+            mod_words = {m[0]: _name_words(m[1]) for m in mods}
             guessed = 0
             jobs: list[tuple[int, str, list, bool]] = []
             for idx, d in enumerate(dirs, 1):
@@ -900,6 +945,20 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
                         [x for x in scored if x[4] == prefer],
                         [x for x in parent_scored if x[4] == prefer])
                     used_prefer = bool(best)
+                if not best:
+                    # 目录名太泛（如 lingerie）但里面的 pak 文件名常带作者/Mod 名：
+                    # 用“目录+文件名”的签名词再匹配一次（Zankou_Lingerie_Nighty_P → Zankou Lingerie Outfit）
+                    dw = _dir_signature_words(d)
+                    if dw:
+                        wscored = []
+                        for mid, name, thumb, nname, g, nkey in mods:
+                            sc = _score_word_overlap(dw, mod_words.get(mid) or set())
+                            if sc >= 12:
+                                wscored.append((sc, mid, name, thumb, g))
+                        wscored.sort(key=lambda x: x[0], reverse=True)
+                        if wscored and (len(wscored) == 1 or wscored[1][0] <= wscored[0][0] * 0.6):
+                            best = wscored[0]
+                            used_prefer = False
                 # 必须唯一高置信：并列或与第二名太接近时列为未匹配，绝不静默写错图
                 if not best:
                     unmatched.append(d)
