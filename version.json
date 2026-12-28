@@ -1,7 +1,7 @@
 {
- "version": "1.54.21",
- "notes": "v1.54.21：补预览支持“目录/包内文件名签名词”兜底匹配——目录名太泛（如 lingerie）时，用 pak 文件名里的作者词（Zankou_Lingerie_Nighty_P → Zankou Lingerie Outfit）唯一匹配，避免因候选并列而补不到。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.21/MODXZ-Setup-1.54.21.exe",
- "sha256": "6cc6c61b80eacee3f83866c9afbccf6afaa2ab1e3fea353b561b95cacdb58d4d",
- "size": 22180406
+ "version": "1.54.22",
+ "notes": "v1.54.22：补预览词匹配再增强——签名词加入上两级父目录名，并允许前缀/轻微拼写差异（chiristmaseve↔christmas、lite↔liteV1.1），目录名与 Mod 名都有拼写差异时也能唯一匹配（Alf_Christmas Eve LiteV1.1）。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.22/MODXZ-Setup-1.54.22.exe",
+ "sha256": "62b9c8c976feb1b61362938de21c0b1d0968098152af5d585195f1857c312ae0",
+ "size": 22183119
 }

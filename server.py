@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import csv
+import difflib
 import hashlib
 import html
 import io
@@ -81,7 +82,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.21"
+APP_VERSION = "1.54.22"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -316,7 +317,7 @@ _WORD_STOP = {
     "mod", "mods", "pak", "paks", "sig", "ucas", "utoc", "json", "ini", "txt", "png", "jpg",
     "jpeg", "bmp", "webp", "gif", "preview", "main", "content", "data", "textures", "meshes",
     "material", "materials", "blueprint", "blueprints", "files", "readme", "disabled", "default",
-    "tags", "qaqm", "dx12",
+    "tags", "qaqm", "dx12", "mod存放",
 }
 
 
@@ -330,8 +331,17 @@ def _name_words(text: str) -> set:
 
 
 def _dir_signature_words(d: str) -> set:
-    """候选目录的“签名词”：目录名 + 本层与一层子目录里的文件名（pak 名常含作者/Mod 名）。"""
+    """候选目录的“签名词”：目录名 + 上两级父目录名 + 本层/一层子目录文件名（pak 名常含作者/Mod 名）。"""
     words = _name_words(os.path.basename(d.rstrip("/\\")))
+    try:
+        _p = Path(d)
+        for _ in range(2):
+            _p = _p.parent
+            if not _p.name:
+                break
+            words |= _name_words(_p.name)
+    except OSError:
+        pass
     try:
         base = Path(d)
         for f in base.iterdir():
@@ -346,14 +356,33 @@ def _dir_signature_words(d: str) -> set:
     return words
 
 
+def _word_match(w: str, t: str) -> bool:
+    """两个词是否算同一个（允许前缀与轻微拼写错误，如 chiristmaseve ↔ christmas）。"""
+    if w == t:
+        return True
+    if len(w) < 4 or len(t) < 4:
+        return False
+    if (w.startswith(t) or t.startswith(w)) and min(len(w), len(t)) >= 4:
+        return True
+    return (len(w) >= 6 and len(t) >= 6
+            and difflib.SequenceMatcher(None, w, t).ratio() >= 0.8)
+
+
 def _score_word_overlap(a: set, b: set) -> int:
-    """共享词打分：至少 2 个词、且最长共享词 ≥6 字符才算数；返回共享词长度之和。"""
-    shared = (a or set()) & (b or set())
-    if len(shared) < 2:
+    """共享词打分：至少 2 个词、且最长匹配词 ≥6 字符才算数；返回匹配词长度之和。"""
+    if not a or not b:
         return 0
-    if max(len(w) for w in shared) < 6:
+    matched = set()
+    for w in b:
+        for t in a:
+            if _word_match(w, t):
+                matched.add(w)
+                break
+    if len(matched) < 2:
         return 0
-    return sum(len(w) for w in shared)
+    if max(len(w) for w in matched) < 6:
+        return 0
+    return sum(len(w) for w in matched)
 
 
 def _pick_preview_match(scored: list, parent_scored: list):
