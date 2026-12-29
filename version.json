@@ -1,0 +1,7 @@
+{
+ "version": "1.54.23",
+ "notes": "v1.54.23：F5 刷新后不再重复弹「每日自动同步已完成」「任务完成」（按同步时间戳记一次；任务完成仅在本页看到运行结束后提示）；每日自动同步加入模序——GB Mod、Nexus、模序三源全部游戏一次性并行。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.23/MODXZ-Setup-1.54.23.exe",
+ "sha256": "df19182b2ba6b0fbaf1ad62fddae478e94c2be136bcd636e05532b5b73623e3b",
+ "size": 22179293
+}

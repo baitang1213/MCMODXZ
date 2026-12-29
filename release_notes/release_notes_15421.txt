@@ -1,0 +1,1 @@
+v1.54.21：补预览支持“目录/包内文件名签名词”兜底匹配——目录名太泛（如 lingerie）时，用 pak 文件名里的作者词（Zankou_Lingerie_Nighty_P → Zankou Lingerie Outfit）唯一匹配，避免因候选并列而补不到。

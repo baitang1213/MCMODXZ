@@ -1,0 +1,1 @@
+v1.54.13：补预览匹配精度修正——「长公共片段」要求≥10 字且覆盖短名≥60%（修 Suoming-Crimson Nocturne 与 Claret 并列导致的未匹配）；「包含」规则要求短名≥6 字，避免 mod/mod1/mod2 这类泛名误配（修 mod_defa1 补错图）。

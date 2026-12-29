@@ -1,0 +1,1 @@
+v1.54.22：补预览词匹配再增强——签名词加入上两级父目录名，并允许前缀/轻微拼写差异（chiristmaseve↔christmas、lite↔liteV1.1），目录名与 Mod 名都有拼写差异时也能唯一匹配（Alf_Christmas Eve LiteV1.1）。
