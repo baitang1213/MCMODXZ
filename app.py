@@ -44,6 +44,7 @@ if str(BASE) not in sys.path:
 
 from gb_client import GAME_IDS, GameBananaClient          # noqa: E402
 from nexus_client import GAME_DOMAINS, NexusClient            # noqa: E402
+from modulus_client import GAME_IDS as MODULUS_GAME_IDS          # noqa: E402
 from server import create_server                # noqa: E402
 from store import Store                         # noqa: E402
 from tasks import TaskManager                   # noqa: E402
@@ -426,9 +427,12 @@ def daily_auto_sync_plan(store) -> list[tuple[str, str]]:
     out = []
     for game in GAME_IDS:
         sfx = "" if game == "wuwa" else "__" + game
-        for kind, key in (("gb", "last_sync_ts" + sfx), ("nexus", "nexus_last_sync" + sfx)):
-            if kind == "nexus" and game not in GAME_DOMAINS:
-                continue
+        kinds = [("gb", "last_sync_ts" + sfx)]
+        if game in GAME_DOMAINS:
+            kinds.append(("nexus", "nexus_last_sync" + sfx))
+        if game in MODULUS_GAME_IDS:
+            kinds.append(("modulus", "modulus_last_sync_ts" + sfx))
+        for kind, key in kinds:
             try:
                 day = time.strftime("%Y-%m-%d", time.localtime(int(float(store.get_meta(key) or 0))))
             except (ValueError, TypeError, OSError, OverflowError):
@@ -568,15 +572,15 @@ def main() -> int:
             plan = daily_auto_sync_plan(store)
             gb_games = [g for k, g in plan if k == "gb"]
             nx_games = [g for k, g in plan if k == "nexus"]
-            if not gb_games and not nx_games:
+            md_games = [g for k, g in plan if k == "modulus"]
+            if not gb_games and not nx_games and not md_games:
                 print("[i] 每日自动同步：今天都同步过了，跳过")
                 return
             try:
-                # 所有游戏（Mod 列表 + Nexus 列表）一起并行，不再一个接一个等
-                tasks.start_daily_sync(gb_games, nx_games)
+                # 所有游戏（Mod 列表 + Nexus 列表 + 模序列表）一起并行，不再一个接一个等
+                tasks.start_daily_sync(gb_games, nx_games, md_games)
                 print(f"[i] 每日自动同步：{len(gb_games)} 个游戏的 Mod 列表 + "
-                      f"{len(nx_games)} 个游戏的 Nexus 列表并行更新"
-                      f"（Mod：{', '.join(gb_games) or '-'}；Nexus：{', '.join(nx_games) or '-'}）")
+                      f"{len(nx_games)} 个游戏的 Nexus 列表 + {len(md_games)} 个游戏的模序列表并行更新")
             except Exception as e:  # noqa: BLE001
                 print(f"[i] 每日自动同步跳过：{e}")
             else:

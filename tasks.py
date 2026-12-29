@@ -189,16 +189,18 @@ class TaskManager:
                 self._set(total=len(games), done=len(games), ok=ok, fail=fail,
                           message=f"所选游戏同步完成：成功 {ok}/{len(games)}" + (f"，失败 {fail}" if fail else "") + extra)
 
-    def start_daily_sync(self, gb_games: list[str], nx_games: list[str]) -> None:
-        """每日自动同步：所选游戏的 Mod 列表 + Nexus 列表全部并行（不再一游戏一等）。"""
+    def start_daily_sync(self, gb_games: list[str], nx_games: list[str],
+                         md_games: list[str] | None = None) -> None:
+        """每日自动同步：所选游戏的 Mod 列表 + Nexus 列表 + 模序列表全部并行。"""
         gb = [g for g in (gb_games or []) if g in GAME_IDS]
         nx = [g for g in (nx_games or []) if g in GAME_DOMAINS]
-        if not gb and not nx:
+        md = [g for g in (md_games or []) if g in MODULUS_GAME_IDS]
+        if not gb and not nx and not md:
             return
         self._start("daily_sync", "每日自动同步（全部游戏并行）",
-                    lambda: self._daily_sync_worker(gb, nx))
+                    lambda: self._daily_sync_worker(gb, nx, md))
 
-    def _daily_sync_worker(self, gb: list[str], nx: list[str]) -> None:
+    def _daily_sync_worker(self, gb: list[str], nx: list[str], md: list[str] | None = None) -> None:
         subs: list[tuple[str, "TaskManager"]] = []
         for g in gb:
             t = TaskManager(self.store,
@@ -210,6 +212,10 @@ class TaskManager:
             t = TaskManager(self.store, self.client, self.nexus_factory)
             t.start_nexus_sync(g)
             subs.append((f"{GAME_LABELS.get(g, g)} Nexus", t))
+        if md:
+            t = TaskManager(self.store, self.client, self.nexus_factory)
+            t.start_modulus_sync(md)
+            subs.append((f"模序（{len(md)} 个游戏）", t))
         while True:
             if self._stop.is_set():
                 for _, t in subs:

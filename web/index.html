@@ -1543,11 +1543,16 @@ async function loadStats() {
   S.stats = st;
   BLUR = !!st.blur_sensitive;
   $("#chkBlur").checked = BLUR;
-  // 每日自动同步可见性：刚完成（3 分钟内）→ 提示一次；正在跑 → 由常驻轮询显示进度条
-  if (!S.syncToastShown && st.auto_sync_daily && st.last_sync_ts &&
-      Date.now() / 1000 - st.last_sync_ts < 180 && st.task?.kind !== "sync") {
-    S.syncToastShown = true;
-    toast(`每日自动同步已完成（当前目录 ${st.total_mods} 个 Mod）`, "ok");
+  // 每日自动同步完成提示：按 last_sync_ts 记忆，只在「这一次同步」后提示一次，F5 不再重复
+  if (st.auto_sync_daily && st.last_sync_ts &&
+      Date.now() / 1000 - st.last_sync_ts < 12 * 3600 && st.task?.kind !== "sync") {
+    const _k = "mcmx.syncToastTs", _ts = String(st.last_sync_ts);
+    let _shown = "";
+    try { _shown = localStorage.getItem(_k) || ""; } catch (e) { /* 隐私模式 */ }
+    if (_shown !== _ts) {
+      try { localStorage.setItem(_k, _ts); } catch (e) { /* 忽略 */ }
+      toast(`每日自动同步已完成（当前目录 ${st.total_mods} 个 Mod）`, "ok");
+    }
   }
   const asw = $("#chkAutoSync");
   if (asw) asw.checked = st.auto_sync_daily !== false;
@@ -2027,15 +2032,16 @@ async function refreshAll() {
   try { await nxLoadSettings(); } catch (e) { /* Nexus 面板异常不阻塞主流程 */ }
   if (SRC === "nexus") { try { await nxLoad(); } catch (e) { /* 忽略 */ } }
   if (SRC === "modulus") { try { await mdLoadSettings(); await mdLoad(); } catch (e) { /* 忽略 */ } }
-  if (S.stats && S.stats.task && S.stats.task.state === "running") startPolling(true);
   applyTask((S.stats && S.stats.task) || { state: "idle" });
-  if (S.stats.task && S.stats.task.state === "running") startPolling(true);   // 自动同步触发时界面跟进
+  if (S.stats && S.stats.task && S.stats.task.state === "running") startPolling();   // 只有真在跑才轮询
   renderChips();
 }
 
-function startPolling(expectTask) {
+function startPolling(_expectTask) {
   if (S.timer) return;
-  S.lastTaskState = expectTask ? "running" : "idle";
+  // 起始状态设为“未知”：首轮 poll 只记录真实状态；避免刷新时把已结束的任务误判成
+  // “刚才在跑 → 现在完成”而弹「任务完成」。
+  S.lastTaskState = null;
   S.timer = setInterval(async () => {
     try {
       const st = await api("/api/stats?game=" + S.game);

@@ -1,7 +1,7 @@
 {
- "version": "1.54.22",
- "notes": "v1.54.22：补预览词匹配再增强——签名词加入上两级父目录名，并允许前缀/轻微拼写差异（chiristmaseve↔christmas、lite↔liteV1.1），目录名与 Mod 名都有拼写差异时也能唯一匹配（Alf_Christmas Eve LiteV1.1）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.22/MODXZ-Setup-1.54.22.exe",
- "sha256": "62b9c8c976feb1b61362938de21c0b1d0968098152af5d585195f1857c312ae0",
- "size": 22183119
+ "version": "1.54.23",
+ "notes": "v1.54.23：F5 刷新后不再重复弹「每日自动同步已完成」「任务完成」（按同步时间戳记一次；任务完成仅在本页看到运行结束后提示）；每日自动同步加入模序——GB Mod、Nexus、模序三源全部游戏一次性并行。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.23/MODXZ-Setup-1.54.23.exe",
+ "sha256": "df19182b2ba6b0fbaf1ad62fddae478e94c2be136bcd636e05532b5b73623e3b",
+ "size": 22179293
 }
