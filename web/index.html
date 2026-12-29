@@ -1543,15 +1543,20 @@ async function loadStats() {
   S.stats = st;
   BLUR = !!st.blur_sensitive;
   $("#chkBlur").checked = BLUR;
-  // 每日自动同步完成提示：按 last_sync_ts 记忆，只在「这一次同步」后提示一次，F5 不再重复
-  if (st.auto_sync_daily && st.last_sync_ts &&
-      Date.now() / 1000 - st.last_sync_ts < 12 * 3600 && st.task?.kind !== "sync") {
-    const _k = "mcmx.syncToastTs", _ts = String(st.last_sync_ts);
-    let _shown = "";
-    try { _shown = localStorage.getItem(_k) || ""; } catch (e) { /* 隐私模式 */ }
-    if (_shown !== _ts) {
-      try { localStorage.setItem(_k, _ts); } catch (e) { /* 忽略 */ }
-      toast(`每日自动同步已完成（当前目录 ${st.total_mods} 个 Mod）`, "ok");
+  // 每日自动同步完成提示：整个页面会话只判断一次；按「日期」记忆，切换游戏/刷新都不再重复弹
+  if (!S.dailyToastChecked) {
+    S.dailyToastChecked = true;
+    if (st.auto_sync_daily && st.last_sync_ts &&
+        Date.now() / 1000 - st.last_sync_ts < 12 * 3600 && st.task?.kind !== "sync") {
+      let _day = "";
+      try { _day = new Date(st.last_sync_ts * 1000).toDateString(); } catch (e) { /* 忽略 */ }
+      const _k = "mcmx.syncToastDay";
+      let _seen = "";
+      try { _seen = localStorage.getItem(_k) || ""; } catch (e) { /* 隐私模式 */ }
+      if (_day && _seen !== _day) {
+        try { localStorage.setItem(_k, _day); } catch (e) { /* 忽略 */ }
+        toast(`每日自动同步已完成（当前目录 ${st.total_mods} 个 Mod）`, "ok");
+      }
     }
   }
   const asw = $("#chkAutoSync");
