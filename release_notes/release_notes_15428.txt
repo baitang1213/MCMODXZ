@@ -1,0 +1,1 @@
+v1.54.28：补预览名字匹配新增“去掉尾部版本/修复词后的整体模糊相似度”（≥0.75 且唯一领先），如 archkeeperv2fix / archkeeper ↔ Ark-ShoreKeeper；其它 Shorekeeper/Archer 等仍为 0 不误配。

@@ -1,7 +1,7 @@
 {
- "version": "1.54.27",
- "notes": "v1.54.27：补预览匹配修正——新增“短名整段作为长名前缀”强匹配（守岸人-誓焰 拂晓长誓…不再被并列挤掉）；父目录与库中 Mod 精确同名时优先用父包预览（ZANI CASUAL 四个变体不再误配 Zani - Bottom Heavy 等）；过滤贴图等通用词。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.27/MODXZ-Setup-1.54.27.exe",
- "sha256": "eda941f53f9aa1a7eefcef2f55e6f780033fe44c648011b4a993733bc64cd619",
- "size": 22182868
+ "version": "1.54.28",
+ "notes": "v1.54.28：补预览名字匹配新增“去掉尾部版本/修复词后的整体模糊相似度”（≥0.75 且唯一领先），如 archkeeperv2fix / archkeeper ↔ Ark-ShoreKeeper；其它 Shorekeeper/Archer 等仍为 0 不误配。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.28/MODXZ-Setup-1.54.28.exe",
+ "sha256": "f0a1d594b6f2a4bc610770178afbe871225e63e0ad0803669607fc1265c2a4d1",
+ "size": 22180175
 }

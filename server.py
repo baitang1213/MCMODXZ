@@ -82,7 +82,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.27"
+APP_VERSION = "1.54.28"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -313,6 +313,15 @@ def _name_match_score(a: str, b: str, ka: str | None = None, kb: str | None = No
     if p >= 6 and p / max(1, len(shorter)) >= 0.7:
         # 满足前缀规则就应能过 700 门槛；否则规则实际会退化成“前缀 25 字符”
         return 700 + min(p, 40) * 2
+    # 拼写差异较大但整体很像：去掉尾部的 v2/fix 等版本词后做模糊相似度
+    # （如 archkeeperv2fix → archkeeper ↔ Ark-ShoreKeeper）
+    fa = re.sub(r"(?:v\d*|version\d*|fix|final|update|patch|new|rev\d*)+$", "", a)
+    fb = re.sub(r"(?:v\d*|version\d*|fix|final|update|patch|new|rev\d*)+$", "", b)
+    fs, fl = (fa, fb) if len(fa) <= len(fb) else (fb, fa)
+    if len(fs) >= 6:
+        ratio = difflib.SequenceMatcher(None, fs, fl).ratio()
+        if ratio >= 0.75:
+            return 700 + int((ratio - 0.7) * 1000)
     return 0
 
 
