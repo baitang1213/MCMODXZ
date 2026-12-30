@@ -82,7 +82,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.25"
+APP_VERSION = "1.54.26"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -348,6 +348,7 @@ def _dir_signature_words(d: str) -> set:
             if f.is_file():
                 words |= _name_words(f.stem)
             elif f.is_dir():
+                words |= _name_words(f.name)      # 子目录名常就是 Mod 名（Galbrena_to_Labilu）
                 for sub in list(f.iterdir())[:40]:
                     if sub.is_file():
                         words |= _name_words(sub.stem)

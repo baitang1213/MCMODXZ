@@ -1,7 +1,7 @@
 {
- "version": "1.54.25",
- "notes": "v1.54.25：角色筛选去重（NULL/空串/字面“未分类”统一成一类，不再出现两个未分类）；新增白银之城 Cynthia II → 馨西亚二世 人工中文名映射（BWiki 接口不可用时兜底）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.25/MODXZ-Setup-1.54.25.exe",
- "sha256": "e5fd0e3a9a362288866e498a3897d37ec93bdcf3b6c3cc247fd8d69bad4c40da",
- "size": 22182360
+ "version": "1.54.26",
+ "notes": "v1.54.26：补预览签名词加入子目录名——JASM 根只有配置文件、pak 在子目录（如 _v14/Galbrena_to_Labilu）时也能唯一匹配（Labilu over Galbrena），不再误配到其它 Galbrena Mod。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.26/MODXZ-Setup-1.54.26.exe",
+ "sha256": "86ac4aae7d801a052061f64b2134d9e7877c31a67dbef0fcd7d902819c23c78a",
+ "size": 22181105
 }

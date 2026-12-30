@@ -1,0 +1,1 @@
+v1.54.26：补预览签名词加入子目录名——JASM 根只有配置文件、pak 在子目录（如 _v14/Galbrena_to_Labilu）时也能唯一匹配（Labilu over Galbrena），不再误配到其它 Galbrena Mod。
