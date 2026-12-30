@@ -12,6 +12,11 @@ import urllib.request
 CHAR_CN_PATH = {"wuwa": "wutheringwaves", "zzz": "zzz", "nte": "yh", "silver": "silverpalace", "azur": "ap"}
 _CACHE: dict = {}
 
+# 站点没有收录/接口变动时的人工补充（英文名 → 中文名）
+_MANUAL_CN = {
+    "silver": {"Cynthia II": "馨西亚二世"},
+}
+
 
 def lookup_char_cn_status(game: str, name: str, retries: int = 3, timeout: float = 10.0,
                           force: bool = False) -> dict:
@@ -26,6 +31,10 @@ def lookup_char_cn_status(game: str, name: str, retries: int = 3, timeout: float
         return {"name": "", "source": "not_found", "failed": False, "error": None}
     if not force and _CACHE.get(key):
         return {"name": _CACHE[key], "source": "cache", "failed": False, "error": None}
+    manual = _MANUAL_CN.get(game, {}).get(name)
+    if manual:
+        _CACHE[key] = manual
+        return {"name": manual, "source": "manual", "failed": False, "error": None}
     path = CHAR_CN_PATH.get(game)
     if not path:
         return {"name": "", "source": "not_found", "failed": False, "error": None}

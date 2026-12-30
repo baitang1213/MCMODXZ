@@ -828,8 +828,11 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
                 args += [like, like, like]
         char = (f.get("char") or "").strip()
         if char and char != "all":
-            clauses.append("sub_cat = ?")
-            args.append(char)
+            if char == "未分类":
+                clauses.append("(sub_cat IS NULL OR TRIM(sub_cat) = '' OR sub_cat = '未分类')")
+            else:
+                clauses.append("sub_cat = ?")
+                args.append(char)
         rated = str(f.get("rated", "all"))
         if rated == "1":
             clauses.append("rated = 1")
@@ -971,8 +974,10 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
 
     def categories(self, game: str = "wuwa") -> list[dict]:
         conn = self._conn()
-        return [{"name": r[0] or "未分类", "count": r[1]} for r in conn.execute(
-            "SELECT sub_cat, COUNT(*) c FROM mods WHERE game=? GROUP BY sub_cat ORDER BY c DESC, sub_cat",
+        # NULL / 空串 / 字面“未分类”统一算一类，否则下拉里会出现两个“未分类”
+        return [{"name": r[0], "count": r[1]} for r in conn.execute(
+            "SELECT COALESCE(NULLIF(TRIM(sub_cat), ''), '未分类') AS cat_name, COUNT(*) c "
+            "FROM mods WHERE game=? GROUP BY cat_name ORDER BY c DESC, cat_name",
             (game,))]
 
     # ------------------------------------------------------------------ Nexus
