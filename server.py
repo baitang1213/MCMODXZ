@@ -82,7 +82,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.26"
+APP_VERSION = "1.54.27"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -307,6 +307,9 @@ def _name_match_score(a: str, b: str, ka: str | None = None, kb: str | None = No
         if x != y:
             break
         p += 1
+    if p == len(shorter) and len(shorter) >= 6:
+        # 整个短名就是长名的开头（目录名 = 中文名 + 英文括注）：强证据
+        return 820 + min(len(shorter), 60)   # 高于普通前缀(≈710)但低于词序变体 950，别抢父目录消歧
     if p >= 6 and p / max(1, len(shorter)) >= 0.7:
         # 满足前缀规则就应能过 700 门槛；否则规则实际会退化成“前缀 25 字符”
         return 700 + min(p, 40) * 2
@@ -317,7 +320,10 @@ _WORD_STOP = {
     "mod", "mods", "pak", "paks", "sig", "ucas", "utoc", "json", "ini", "txt", "png", "jpg",
     "jpeg", "bmp", "webp", "gif", "preview", "main", "content", "data", "textures", "meshes",
     "material", "materials", "blueprint", "blueprints", "files", "readme", "disabled", "default",
-    "tags", "qaqm", "dx12", "mod存放",
+    "tags", "qaqm", "dx12", "mod存放", "jasm", "modconfig",
+    "components", "blend", "index", "position", "vector", "color", "texcoord",
+    "shapekeyoffset", "shapekeyvertexid", "shapekeyvertexoffset",
+    "blendremapforward", "blendremapreverse", "blendremapvertexvg", "keystroke",
 }
 
 
@@ -970,6 +976,15 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
 
                 best = _pick_preview_match(scored, parent_scored)
                 used_prefer = False
+                # 父目录名与库里某个 Mod 精确同名（如 ZANI CASUAL）时，子目录是同包的变体
+                # （zani top/bottom/menu/alt…），优先用父包唯一的预览，别被“Zani - Bottom Heavy”这类名字拐跑
+                parent_exact = []
+                if parent:
+                    parent_exact = [(1000, mid, name, thumb, g)
+                                    for mid, name, thumb, nname, g, nkey in mods
+                                    if nname == parent]
+                if len(parent_exact) == 1 and (not best or best[0] < 900):
+                    best = parent_exact[0]
                 if not best and prefer:
                     best = _pick_preview_match(
                         [x for x in scored if x[4] == prefer],

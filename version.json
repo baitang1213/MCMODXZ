@@ -1,7 +1,7 @@
 {
- "version": "1.54.26",
- "notes": "v1.54.26：补预览签名词加入子目录名——JASM 根只有配置文件、pak 在子目录（如 _v14/Galbrena_to_Labilu）时也能唯一匹配（Labilu over Galbrena），不再误配到其它 Galbrena Mod。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.26/MODXZ-Setup-1.54.26.exe",
- "sha256": "86ac4aae7d801a052061f64b2134d9e7877c31a67dbef0fcd7d902819c23c78a",
- "size": 22181105
+ "version": "1.54.27",
+ "notes": "v1.54.27：补预览匹配修正——新增“短名整段作为长名前缀”强匹配（守岸人-誓焰 拂晓长誓…不再被并列挤掉）；父目录与库中 Mod 精确同名时优先用父包预览（ZANI CASUAL 四个变体不再误配 Zani - Bottom Heavy 等）；过滤贴图等通用词。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.27/MODXZ-Setup-1.54.27.exe",
+ "sha256": "eda941f53f9aa1a7eefcef2f55e6f780033fe44c648011b4a993733bc64cd619",
+ "size": 22182868
 }
