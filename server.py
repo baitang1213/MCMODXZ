@@ -82,7 +82,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.28"
+APP_VERSION = "1.54.29"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -2606,7 +2606,7 @@ def make_handler(ctx: AppContext):
                 force_retry = _modulus_force_retry_grant(want_force, cache_key, cands)
                 data = ctx.thumbs.get_by_key(mid_i, cache_key) if ctx.thumbs else None
                 if not data and ctx.thumbs and cands:
-                    data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=5.0,
+                    data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=3.0,
                                                 force=force_retry)
                 if not data and not info.get("orig"):
                     orig = _resolve_modulus_image_orig(ctx, mid_i, _mg)
@@ -2616,7 +2616,7 @@ def make_handler(ctx: AppContext):
                         # 只尝试刚解析出的原图；不要再用 force 重抓刚失败并已负缓存的预览。
                         retry_cands = _modulus_detail_retry_candidates(orig)
                         if ctx.thumbs and retry_cands:
-                            data = ctx.thumbs.fetch_now(mid_i, cache_key, retry_cands, timeout=5.0,
+                            data = ctx.thumbs.fetch_now(mid_i, cache_key, retry_cands, timeout=3.0,
                                                         force=False)
                 if data:
                     mime = image_mime(data) or "image/webp"
@@ -2629,10 +2629,15 @@ def make_handler(ctx: AppContext):
                     return
                 if ctx.thumbs and cands:
                     ctx.thumbs.enqueue_candidates([(mid_i, cache_key, cands)], urgent=True)
-                # 不再 302 到可能已失败的候选地址：浏览器若自行跟随重定向，
-                # 也不会经过服务端的主机白名单校验。返回无 Location 的短期错误。
+                # 服务端 3 秒抓不到（模序图床偶发慢）就直接 302 让浏览器自己去取候选图，
+                # 而不是回 503 让卡片显示“图片加载失败”；同时后台继续预热缓存。
                 if cands:
-                    return self._json({"error": "图片暂不可用"}, 503)
+                    self.send_response(302)
+                    self.send_header("Location", cands[0])
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 return self._json({"error": "该 mod 没有缩略图"}, 404)
             url = size_url(ctx.store.thumb_of(int(mid)), size)
             if not url:

@@ -1,7 +1,7 @@
 {
- "version": "1.54.28",
- "notes": "v1.54.28：补预览名字匹配新增“去掉尾部版本/修复词后的整体模糊相似度”（≥0.75 且唯一领先），如 archkeeperv2fix / archkeeper ↔ Ark-ShoreKeeper；其它 Shorekeeper/Archer 等仍为 0 不误配。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.28/MODXZ-Setup-1.54.28.exe",
- "sha256": "f0a1d594b6f2a4bc610770178afbe871225e63e0ad0803669607fc1265c2a4d1",
- "size": 22180175
+ "version": "1.54.29",
+ "notes": "v1.54.29：修复模序卡片图片偶发「图片加载失败」——服务端抓图超时 5→3 秒，抓不到时不再 503 而是 302 到候选图（优先 modulus.top 预览图）让浏览器直取；后台继续预热缓存。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.29/MODXZ-Setup-1.54.29.exe",
+ "sha256": "214fe0a99436a9132bc3fd4ab0fffd0d40b7c950fd27a18145ac555d99282206",
+ "size": 22183479
 }
