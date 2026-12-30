@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import shutil
 import time
@@ -25,6 +26,64 @@ ICON = RES / "icon.ico"
 README = RES / "使用说明.txt"
 DEFAULT_CANDIDATES = ["E:\\XZQ", "D:\\XZQ", "C:\\XZQ"]
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\MODXZ"
+INSTALL_MARKER = ".modxz-install.json"
+
+
+def _user_data_dirs() -> set:
+    try:
+        home = Path.home().resolve()
+    except OSError:
+        home = Path.home()
+    names = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos",
+             "OneDrive", "Favorites", "Links", "Contacts", "Searches", "Saved Games")
+    return {home / n for n in names}
+
+
+def has_install_marker(target: Path) -> bool:
+    try:
+        raw = json.loads((Path(target) / INSTALL_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(raw, dict) and raw.get("app") == "MODXZ"
+
+
+def is_dedicated_legacy_install(target: Path) -> bool:
+    """旧版本（尚无安装标记）的专装目录：根下存在 MODXZ.exe。"""
+    return (Path(target) / "MODXZ.exe").is_file()
+
+
+def install_target_block_reason(target: Path) -> str | None:
+    """返回不允许安装的原因；None 表示通过。"""
+    t = Path(target)
+    if unsafe_install_dir(t):
+        return "安装目录不能是盘符根目录、系统目录、用户主目录或常见用户目录"
+    if t.exists():
+        if not t.is_dir():
+            return "目标路径不是文件夹"
+        try:
+            non_empty = any(t.iterdir())
+        except OSError:
+            return "目标目录无法读取"
+        if non_empty and not (has_install_marker(t) or is_dedicated_legacy_install(t)):
+            return "目标目录非空且不是 MODXZ 的安装目录；请选择空目录或新建专用子目录"
+    return None
+
+
+def write_install_marker(target: Path) -> None:
+    t = Path(target)
+    files = [INSTALL_MARKER]
+    for name in ("MODXZ.exe", "icon.ico", "使用说明.txt"):
+        if (t / name).is_file():
+            files.append(name)
+    manifest = {
+        "app": "MODXZ",
+        "version": 1,
+        "files": files,
+        "data_dirs": ["data"] if (t / "data").is_dir() else [],
+    }
+    tmp = t / (INSTALL_MARKER + ".tmp")
+    tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, t / INSTALL_MARKER)
 
 user32 = ctypes.windll.user32
 ole32 = ctypes.windll.ole32
@@ -129,7 +188,7 @@ def register_uninstall(target: Path, icon: str) -> None:
 
 
 def unsafe_install_dir(target: Path) -> bool:
-    """盘符根 / 系统目录 / 用户主目录不能作为安装目录（卸载会 rd /s /q 整目录）。"""
+    """盘符根 / 系统目录 / 用户主目录 / 常见用户数据目录不能作为安装目录。"""
     try:
         t = Path(target).resolve()
     except OSError:
@@ -145,6 +204,7 @@ def unsafe_install_dir(target: Path) -> bool:
         home = Path.home()
     exact = {root / "Windows", root / "Users", root / "Program Files",
              root / "Program Files (x86)", root / "ProgramData", home}
+    exact |= _user_data_dirs()
     if t in exact:
         return True
     win = str(root / "Windows").lower() + os.sep
@@ -154,9 +214,11 @@ def unsafe_install_dir(target: Path) -> bool:
 
 
 def install_to(target: Path, quiet: bool = False) -> bool:
-    if unsafe_install_dir(target):
+    target = Path(target)
+    reason = install_target_block_reason(target)
+    if reason:
         if not quiet:
-            msg("安装目录不能是盘符根目录、系统目录或用户主目录，请重新选择。", MB_ICONWARN)
+            msg(reason + "，请重新选择。", MB_ICONWARN)
         return False
     target.mkdir(parents=True, exist_ok=True)
     exe_target = target / "MODXZ.exe"
@@ -221,6 +283,7 @@ def install_to(target: Path, quiet: bool = False) -> bool:
             subprocess.Popen([str(exe_target)], cwd=str(target))
         except Exception:  # noqa: BLE001
             pass
+    write_install_marker(target)
     icon = str(target / "icon.ico") if (target / "icon.ico").exists() else str(target / "MODXZ.exe")
     if not quiet:
         make_shortcuts(target, icon)

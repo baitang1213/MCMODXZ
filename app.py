@@ -143,11 +143,23 @@ def existing_instance(data_dir):
     return None
 
 
-def _unsafe_cleanup_dir(p: Path) -> bool:
-    r"""整目录删除前的安全检查：盘符根、系统目录、用户主目录一律拒绝。
+INSTALL_MARKER = ".modxz-install.json"
+_KNOWN_APP_FILES = ("MODXZ.exe", "icon.ico", "使用说明.txt")
 
-    卸载用 rd /s /q <程序目录>，若程序被装到 C:\ 或 C:\Windows，会把整个目录树删掉。
-    """
+
+def _user_data_dirs() -> set:
+    """常见用户数据目录：绝不允许被当作安装/清理目标（即使恰好为空）。"""
+    try:
+        home = Path.home().resolve()
+    except OSError:
+        home = Path.home()
+    names = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos",
+             "OneDrive", "Favorites", "Links", "Contacts", "Searches", "Saved Games")
+    return {home / n for n in names}
+
+
+def _unsafe_cleanup_dir(p: Path) -> bool:
+    r"""清理/卸载前的安全检查：盘符根、系统目录、用户主目录与常见用户数据目录一律拒绝。"""
     try:
         t = Path(p).resolve()
     except OSError:
@@ -163,6 +175,7 @@ def _unsafe_cleanup_dir(p: Path) -> bool:
         home = Path.home()
     exact = {root / "Windows", root / "Users", root / "Program Files",
              root / "Program Files (x86)", root / "ProgramData", home}
+    exact |= _user_data_dirs()
     if t in exact:
         return True
     win = str(root / "Windows").lower() + os.sep
@@ -171,10 +184,88 @@ def _unsafe_cleanup_dir(p: Path) -> bool:
     return False
 
 
+def _is_within(root: Path, p: Path) -> bool:
+    """p 是否严格位于 root 内部（不区分大小写）。"""
+    try:
+        rp = p.resolve()
+        rr = root.resolve()
+    except OSError:
+        return False
+    if rp == rr:
+        return False
+    a = os.path.normcase(str(rp))
+    b = os.path.normcase(str(rr)).rstrip("\\/") + os.sep
+    return a.startswith(b)
+
+
+def _load_install_manifest(target: Path) -> dict | None:
+    """读取安装清单；不存在/损坏/不是 MODXZ 的清单返回 None。"""
+    try:
+        raw = json.loads((Path(target) / INSTALL_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("app") != "MODXZ":
+        return None
+    return raw
+
+
+def _manifest_targets(target: Path) -> tuple[list[Path], list[Path]] | None:
+    """把安装清单解析成受保护的绝对路径（必须都在 target 内，拒绝 .. 与绝对路径）。"""
+    target = Path(target)
+    man = _load_install_manifest(target)
+    if man is None:
+        return None
+    files: list[Path] = []
+    dirs: list[Path] = []
+    for rel in man.get("files") or []:
+        if not isinstance(rel, str) or not rel.strip():
+            continue
+        p = target / rel
+        if _is_within(target, p) and p.is_file():
+            files.append(p)
+    for rel in man.get("data_dirs") or []:
+        if not isinstance(rel, str) or not rel.strip():
+            continue
+        p = target / rel
+        if _is_within(target, p) and p.is_dir():
+            dirs.append(p)
+    return files, dirs
+
+
+def remove_manifest_entries(target: Path) -> list[Path]:
+    """卸载清理：只删除安装清单列出的文件与声明的数据目录，然后自底向上删空目录。
+
+    返回未能删除的路径（通常是被占用、需要退出后延迟删除的 exe）。不触碰清单外文件。
+    """
+    target = Path(target)
+    files, dirs = _manifest_targets(target) or ([], [])
+    for name in _KNOWN_APP_FILES:
+        p = target / name
+        if p.is_file() and p not in files:
+            files.append(p)
+    left: list[Path] = []
+    for d in dirs:
+        shutil.rmtree(d, ignore_errors=True)
+    for f in files:
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            left.append(f)
+    # 只删空目录：从深到浅尝试 rmdir，不递归清空目录内容
+    for root, _ds, _fs in os.walk(target, topdown=False):
+        p = Path(root)
+        if p == target:
+            continue
+        try:
+            p.rmdir()
+        except OSError:
+            pass
+    return left
+
+
 def run_uninstaller() -> int:
-    """打包版的卸载入口：清理快捷方式、注册表条目与程序目录。"""
+    """打包版的卸载入口：清理快捷方式、注册表条目与清单内的程序文件。"""
     import ctypes
-    import shutil
     import winreg
 
     user32 = ctypes.windll.user32
@@ -185,12 +276,16 @@ def run_uninstaller() -> int:
 
     target = Path(sys.executable).resolve().parent
     if _unsafe_cleanup_dir(target):
-        msg(f"程序所在目录为：\n{target}\n\n这看起来是盘符根目录或系统目录，"
+        msg(f"程序所在目录为：\n{target}\n\n这看起来是盘符根目录、系统目录或常见用户目录，"
             "为避免误删，已取消自动清除目录。\n请手动删除程序文件。", MB_ICONWARN)
         return 1
+    manifest = _load_install_manifest(target)
+    if manifest is None:
+        msg("没有找到安装清单（.modxz-install.json）。\n"
+            "为安全起见只删除已知程序文件，不会递归清空整个目录。", MB_ICONINFO)
     if msg("确定要完全移除 MODXZ 吗？\n\n"
-           "将删除：程序文件、桌面与开始菜单快捷方式、\n"
-           "本目录 data\\ 内的数据（已抓取的 Mod 目录与链接）。",
+           "将按安装清单删除程序文件与应用数据（data\\ 内的数据），\n"
+           "并删除桌面与开始菜单快捷方式；目录中的其他文件会保留。",
            MB_YESNO | MB_ICONWARN) != IDYES:
         return 0
     if not _stop_running_instance(target):
@@ -216,9 +311,17 @@ def run_uninstaller() -> int:
                          r"\Uninstall\MODXZ")
     except OSError:
         pass
-    subprocess.Popen(["cmd", "/c", f'timeout /t 3 /nobreak >nul & rd /s /q "{target}"'],
-                     creationflags=0x08000008)   # CREATE_NO_WINDOW | DETACHED
-    msg("已卸载完成。程序目录将在几秒内自动清除。", MB_ICONINFO)
+
+    left = remove_manifest_entries(target)
+    # 只对仍被占用的文件安排延迟删除（通常是正在运行的 MODXZ.exe），绝不 rd /s /q 整个目录
+    if left:
+        quoted = " ".join('"' + str(p).replace('"', '') + '"' for p in left if p.is_file())
+        if quoted:
+            subprocess.Popen(["cmd", "/c", f'timeout /t 3 /nobreak >nul & del /f /q {quoted}'],
+                             creationflags=0x08000008)   # CREATE_NO_WINDOW | DETACHED
+        msg("已卸载完成。仍被占用的程序文件将在几秒内自动删除，其余文件已按清单清理。", MB_ICONINFO)
+    else:
+        msg("已卸载完成。程序文件与应用数据已按清单清理。", MB_ICONINFO)
     return 0
 
 

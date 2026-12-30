@@ -1,7 +1,7 @@
 {
- "version": "1.54.29",
- "notes": "v1.54.29：修复模序卡片图片偶发「图片加载失败」——服务端抓图超时 5→3 秒，抓不到时不再 503 而是 302 到候选图（优先 modulus.top 预览图）让浏览器直取；后台继续预热缓存。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.29/MODXZ-Setup-1.54.29.exe",
- "sha256": "214fe0a99436a9132bc3fd4ab0fffd0d40b7c950fd27a18145ac555d99282206",
- "size": 22183479
+ "version": "1.54.30",
+ "notes": "v1.54.30：安装/卸载安全加固——安装拒绝常见用户目录与非空无关目录并写入 .modxz-install.json 清单；卸载按清单删除程序文件与声明的 data 目录，不再递归清空整个安装目录（保留目录中其他文件）。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.30/MODXZ-Setup-1.54.30.exe",
+ "sha256": "3ce2220ce5cc9d9d956900809b1b1d895b2ab1023f5b422da3407b7b01437b23",
+ "size": 22188134
 }
