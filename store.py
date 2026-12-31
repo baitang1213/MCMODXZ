@@ -150,6 +150,10 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
 
 _SECRET_PREFIX = "dpapi:"
 
+
+class SecretStorageError(RuntimeError):
+    """DPAPI 加密/解密不可用：拒绝保存或返回明文敏感值。"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mods (
     id            INTEGER PRIMARY KEY,
@@ -1568,22 +1572,33 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
 
     # -------------------------------------------------------------- 敏感值（DPAPI 加密）
     def set_secret(self, k: str, value: str) -> None:
-        """存敏感值：Windows 上用 DPAPI 加密后 base64 入库；失败则退回明文。"""
+        """存敏感值：必须 DPAPI 加密后入库；加密不可用时抛 SecretStorageError，绝不写明文。"""
         v = str(value or "")
         if not v:
             return self.set_meta(k, "")
         try:
             enc = base64.b64encode(_dpapi(v.encode("utf-8"), True)).decode("ascii")
-            self.set_meta(k, _SECRET_PREFIX + enc)
-        except Exception:  # noqa: BLE001 —— 非 Windows / DPAPI 不可用时保持可用
-            self.set_meta(k, v)
+        except Exception as e:  # noqa: BLE001
+            raise SecretStorageError(f"DPAPI 加密不可用，拒绝保存敏感值（{type(e).__name__}）") from e
+        self.set_meta(k, _SECRET_PREFIX + enc)
 
     def get_secret(self, k: str) -> str:
-        """读敏感值：兼容历史明文；加密值解不开时返回空串（视为未配置）。"""
+        """读敏感值：加密值解不开返回空串；旧明文值尝试一次加密迁移，失败不返回明文。"""
         raw = self.get_meta(k) or ""
         if raw.startswith(_SECRET_PREFIX):
             try:
                 return _dpapi(base64.b64decode(raw[len(_SECRET_PREFIX):]), False).decode("utf-8")
             except Exception:  # noqa: BLE001
                 return ""
+        if not raw:
+            return ""
+        # 历史明文：尝试迁移为 DPAPI 密文；迁移失败时拒绝返回明文
+        try:
+            enc = base64.b64encode(_dpapi(raw.encode("utf-8"), True)).decode("ascii")
+        except Exception:  # noqa: BLE001
+            return ""
+        try:
+            self.set_meta(k, _SECRET_PREFIX + enc)
+        except Exception:  # noqa: BLE001
+            return ""
         return raw

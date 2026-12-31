@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -147,6 +148,40 @@ INSTALL_MARKER = ".modxz-install.json"
 _KNOWN_APP_FILES = ("MODXZ.exe", "icon.ico", "使用说明.txt")
 
 
+def _is_link(p: Path) -> bool:
+    """符号链接 / Windows 重解析点（junction、mount point 等）。"""
+    try:
+        p = Path(p)
+        if p.is_symlink():
+            return True
+        st = os.lstat(str(p))
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return False
+
+
+def _sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _has_link_component(root: Path, p: Path) -> bool:
+    """从 root 到 p 的路径中是否存在符号链接/重解析点。"""
+    try:
+        rel = Path(p).resolve().relative_to(Path(root).resolve())
+    except (OSError, ValueError):
+        return True
+    cur = Path(root)
+    for part in rel.parts:
+        cur = cur / part
+        if _is_link(cur):
+            return True
+    return False
+
+
 def _user_data_dirs() -> set:
     """常见用户数据目录：绝不允许被当作安装/清理目标（即使恰好为空）。"""
     try:
@@ -199,18 +234,38 @@ def _is_within(root: Path, p: Path) -> bool:
 
 
 def _load_install_manifest(target: Path) -> dict | None:
-    """读取安装清单；不存在/损坏/不是 MODXZ 的清单返回 None。"""
+    """读取并校验安装清单：必须是同一安装实例生成的 v2 清单（目录与 exe 哈希都匹配）。"""
+    target = Path(target)
+    mp = target / INSTALL_MARKER
+    if _is_link(mp) or not mp.is_file():
+        return None
     try:
-        raw = json.loads((Path(target) / INSTALL_MARKER).read_text(encoding="utf-8"))
+        raw = json.loads(mp.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(raw, dict) or raw.get("app") != "MODXZ":
+    if not isinstance(raw, dict) or raw.get("app") != "MODXZ" or raw.get("version") != 2:
+        return None
+    try:
+        if os.path.normcase(os.path.abspath(str(raw.get("install_dir") or ""))) != \
+                os.path.normcase(str(target.resolve())):
+            return None
+    except (OSError, ValueError):
+        return None
+    exe = target / "MODXZ.exe"
+    if _is_link(exe) or not exe.is_file():
+        return None
+    try:
+        if str(raw.get("exe_sha256") or "") != _sha256_file(exe):
+            return None
+    except OSError:
+        return None
+    if not isinstance(raw.get("files"), list) or not isinstance(raw.get("data_dirs"), list):
         return None
     return raw
 
 
 def _manifest_targets(target: Path) -> tuple[list[Path], list[Path]] | None:
-    """把安装清单解析成受保护的绝对路径（必须都在 target 内，拒绝 .. 与绝对路径）。"""
+    """把安装清单解析成受保护的绝对路径（必须都在 target 内，拒绝 ..、绝对路径与链接）。"""
     target = Path(target)
     man = _load_install_manifest(target)
     if man is None:
@@ -221,13 +276,13 @@ def _manifest_targets(target: Path) -> tuple[list[Path], list[Path]] | None:
         if not isinstance(rel, str) or not rel.strip():
             continue
         p = target / rel
-        if _is_within(target, p) and p.is_file():
+        if _is_within(target, p) and p.is_file() and not _has_link_component(target, p):
             files.append(p)
     for rel in man.get("data_dirs") or []:
         if not isinstance(rel, str) or not rel.strip():
             continue
         p = target / rel
-        if _is_within(target, p) and p.is_dir():
+        if _is_within(target, p) and p.is_dir() and not _has_link_component(target, p):
             dirs.append(p)
     return files, dirs
 
@@ -241,12 +296,16 @@ def remove_manifest_entries(target: Path) -> list[Path]:
     files, dirs = _manifest_targets(target) or ([], [])
     for name in _KNOWN_APP_FILES:
         p = target / name
-        if p.is_file() and p not in files:
+        if p.is_file() and p not in files and not _is_link(p):
             files.append(p)
     left: list[Path] = []
     for d in dirs:
+        if _is_link(d) or _has_link_component(target, d):
+            continue
         shutil.rmtree(d, ignore_errors=True)
     for f in files:
+        if _is_link(f):
+            continue
         try:
             f.unlink(missing_ok=True)
         except OSError:

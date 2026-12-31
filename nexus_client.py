@@ -27,6 +27,26 @@ DEFAULT_DOMAIN = "wutheringwaves"
 GAME_DOMAINS = {"wuwa": "wutheringwaves", "zzz": "zenlesszonezero", "nte": "ntenevernesstoeverness", "silver": "silverpalace"}
 GAME_IDS = {"wuwa": 6466, "zzz": 6622, "nte": 9174, "silver": 11554}
 USER_AGENT = "WuWaModLinkFetcher/1.1 (Windows; personal local tool)"
+_NEXUS_URI_SUFFIXES = (".nexusmods.com", ".nexus-cdn.com", ".nexusmods.net")
+
+
+def safe_download_uri(uri: str) -> str:
+    """只接受 Nexus 官方/CDN 的 HTTPS 下载直链；其它协议或主机返回空串。"""
+    raw = str(uri or "").strip()
+    if not raw:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return ""
+    if p.scheme.lower() != "https" or not p.hostname or p.username or p.password:
+        return ""
+    host = p.hostname.lower().rstrip(".")
+    if host in ("nexusmods.com", "nexus-cdn.com", "nexusmods.net"):
+        return raw
+    if any(host.endswith(suf) for suf in _NEXUS_URI_SUFFIXES):
+        return raw
+    return ""
 
 MODS_QUERY = """
 query ($game: String!, $offset: Int!, $count: Int!) {
@@ -285,9 +305,18 @@ class NexusClient:
         if key and expires:
             url += "?" + urllib.parse.urlencode({"key": key, "expires": int(expires)})
         data = self._request_json(url)
-        if isinstance(data, list):
-            return data
-        return [data] if data else []
+        items = data if isinstance(data, list) else ([data] if data else [])
+        out = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            uri = safe_download_uri(item.get("uri") or "")
+            if not uri:
+                continue
+            rec = dict(item)
+            rec["uri"] = uri
+            out.append(rec)
+        return out
 
     @staticmethod
     def manual_file_url(mod_id: int, file_id: int, domain: str = DEFAULT_DOMAIN) -> str:

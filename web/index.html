@@ -2558,23 +2558,72 @@ async function nxLoadDetail(id) {
   }
 }
 
+function nxSafeUri(u) {
+  try {
+    const x = new URL(String(u || ''), location.origin);
+    if (x.protocol !== 'https:' || x.username || x.password) return '';
+    const h = x.hostname.toLowerCase().replace(/\.$/, '');
+    if (h === 'nexusmods.com' || h === 'nexus-cdn.com' || h === 'nexusmods.net'
+        || h.endsWith('.nexusmods.com') || h.endsWith('.nexus-cdn.com') || h.endsWith('.nexusmods.net')) {
+      return x.href;
+    }
+  } catch (e) { /* 非法 URL */ }
+  return '';
+}
+
 async function nxGetLink(mid, fid) {
   const box = document.getElementById(`nxdl-${mid}-${fid}`);
   if (!box) return;
-  box.innerHTML = '<span class="dim">获取中…</span>';
+  box.replaceChildren();
+  const loading = document.createElement('span');
+  loading.className = 'dim';
+  loading.textContent = '获取中…';
+  box.appendChild(loading);
   try {
     const r = await api(`/api/nexus/download?mod_id=${mid}&file_id=${fid}&game=${S.game}`);
     if (r.ok && r.links && r.links.length) {
-      const u = r.links[0].uri;
-      box.innerHTML = `<a class="btn xs accent" href="${esc(u)}" target="_blank" rel="noreferrer">下载</a>
-        <button class="btn xs ghost" data-nxcopy="${esc(u)}">复制直链</button>`;
+      const u = nxSafeUri(r.links[0].uri);
+      if (!u) {
+        box.replaceChildren();
+        const bad = document.createElement('span');
+        bad.className = 'bad-t';
+        bad.style.fontSize = '12px';
+        bad.textContent = '下载地址协议或主机不受信任，已拒绝';
+        box.appendChild(bad);
+        return;
+      }
+      box.replaceChildren();
+      const a = document.createElement('a');
+      a.className = 'btn xs accent';
+      a.href = u;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      a.textContent = '下载';
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'btn xs ghost';
+      copyBtn.dataset.nxcopy = u;
+      copyBtn.textContent = '复制直链';
+      box.append(a, ' ', copyBtn);
     } else {
-      box.innerHTML = `<span class="warn-t" style="font-size:12px">${esc(r.message || "无法获取直链")}</span>`
-        + `<span class="dim" style="font-size:12px">　已自动打开文件页</span>`;
+      box.replaceChildren();
+      const warn = document.createElement('span');
+      warn.className = 'warn-t';
+      warn.style.fontSize = '12px';
+      warn.textContent = r.message || '无法获取直链';
+      const dim = document.createElement('span');
+      dim.className = 'dim';
+      dim.style.fontSize = '12px';
+      dim.textContent = '　已自动打开文件页';
+      box.append(warn, dim);
       if (r.manual_url) openExt(r.manual_url);
     }
   } catch (e) {
-    box.innerHTML = `<span class="bad-t" style="font-size:12px">${esc(e.message)}</span>`;
+    box.replaceChildren();
+    const err = document.createElement('span');
+    err.className = 'bad-t';
+    err.style.fontSize = '12px';
+    err.textContent = e.message;
+    box.appendChild(err);
   }
 }
 

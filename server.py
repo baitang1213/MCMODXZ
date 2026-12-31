@@ -28,9 +28,11 @@ from pathlib import Path
 from downloader import DownloadManager
 from gb_client import GameBananaClient, GAME_IDS
 from nexus_client import (NexusAuthError, NexusClient, NexusError,
-                          NexusPremiumRequired, DEFAULT_DOMAIN, parse_nxm, GAME_DOMAINS)
+                          NexusPremiumRequired, DEFAULT_DOMAIN, parse_nxm, GAME_DOMAINS,
+                          safe_download_uri)
 from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
-                   files_sig, iso_utc, normalize_published, sort_files, _safe_ids)
+                   SecretStorageError, files_sig, iso_utc, normalize_published,
+                   sort_files, _safe_ids)
 from thumb_cache import size_url, small_url, image_mime
 from tasks import TaskBusy, TaskManager
 from char_cn_lookup import lookup_char_cn_status
@@ -82,7 +84,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.30"
+APP_VERSION = "1.54.31"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -1704,6 +1706,8 @@ def make_handler(ctx: AppContext):
     class Handler(BaseHTTPRequestHandler):
         server_version = "WuWaModLinkFetcher/1.0"
         protocol_version = "HTTP/1.1"
+        timeout = 15                     # 慢速请求/空转连接 15 秒超时
+        _MAX_JSON_BODY = 2 * 1024 * 1024  # 2 MiB 请求体上限
 
         # ---------------------------------------------------------- 工具
         def log_message(self, fmt, *args):  # 静默访问日志
@@ -1903,10 +1907,34 @@ def make_handler(ctx: AppContext):
                     ids.append(int(x))
             return ids[:5000]
 
+        def _body_size_ok(self) -> bool:
+            """读正文前先校验 Content-Length：非法/超限直接拒绝，避免未鉴权占用内存。"""
+            te = (self.headers.get("Transfer-Encoding") or "").strip().lower()
+            if te:
+                self._json({"error": "不支持 Transfer-Encoding，请提供 Content-Length"}, 400)
+                return False
+            raw = self.headers.get("Content-Length")
+            if raw is None:
+                return True
+            try:
+                n = int(raw)
+            except (TypeError, ValueError):
+                self._json({"error": "Content-Length 不合法"}, 400)
+                return False
+            if n < 0:
+                self._json({"error": "Content-Length 不合法"}, 400)
+                return False
+            if n > self._MAX_JSON_BODY:
+                self.close_connection = True
+                self._json({"error": "请求体过大"}, 413)
+                return False
+            return True
+
         def _read_json(self) -> dict:
             try:
-                n = int(self.headers.get("Content-Length") or 0)
-                if n <= 0:
+                raw = self.headers.get("Content-Length")
+                n = int(raw or 0)
+                if n <= 0 or n > self._MAX_JSON_BODY:
                     return {}
                 # Infinity / NaN 不是标准 JSON，但 Python json 默认接受；它们进 int() 会抛
                 # OverflowError（limit/page 等直接变 500）。按“未提供”处理。
@@ -2134,10 +2162,12 @@ def make_handler(ctx: AppContext):
         def do_POST(self):
             parsed = urllib.parse.urlsplit(self.path)
             path = parsed.path
-            body = self._read_json()
             try:
                 if not self._guard(path):
                     return
+                if not self._body_size_ok():
+                    return
+                body = self._read_json()
                 if path == "/api/sync/all":
                     ctx.tasks.start_sync_all(body.get("games") or None)
                     return self._json({"started": True, "task": ctx.tasks.status()}, 202)
@@ -2164,14 +2194,18 @@ def make_handler(ctx: AppContext):
                         mod_id = None
                     try:
                         _strict = None
+                        _keep_name = False
                         _ut = str(body.get("update_token") or "")
                         if _ut:
                             with ctx.update_lock:
                                 _p = ctx.update_pending
-                                if _p and secrets.compare_digest(_ut, _p.get("token") or ""):
+                                if (_p and secrets.compare_digest(_ut, _p.get("token") or "")
+                                        and name == _p.get("filename")):
                                     _strict = _UPDATE_HOSTS
+                                    _keep_name = True
                         did, existed = ctx.downloads.start(url, name, size, mod_id,
-                                                            strict_hosts=_strict)
+                                                            strict_hosts=_strict,
+                                                            keep_name=_keep_name)
                     except ValueError as e:
                         return self._json({"error": str(e)}, 400)
                     except Exception as e:  # noqa: BLE001
@@ -2784,7 +2818,10 @@ def make_handler(ctx: AppContext):
                 _r = modulus_auth_login(_u, _pw)
                 if not _r.get("ok"):
                     return self._json({"ok": False, "error": _r.get("error") or "登录失败"}, 400)
-                ctx.store.set_secret("modulus_auth_token", _r.get("token") or "")
+                try:
+                    ctx.store.set_secret("modulus_auth_token", _r.get("token") or "")
+                except SecretStorageError as e:
+                    return self._json({"ok": False, "error": f"无法安全保存登录令牌：{e}"}, 500)
                 _usr = _r.get("user") or {}
                 ctx.store.set_meta("modulus_user_name", _usr.get("username") or _u)
                 return self._json({"ok": True, "username": _usr.get("username") or _u})
@@ -3165,9 +3202,15 @@ def make_handler(ctx: AppContext):
                                "否则请到文件页手动下载。"})
             try:
                 links = ctx.nexus(_ng).premium_download_link(mid, fid)
-                return self._json({"ok": True, "manual_url": manual,
-                                   "links": [{"name": l.get("name"), "uri": l.get("uri")}
-                                             for l in links]})
+                safe_links = []
+                for l in links:
+                    u = safe_download_uri(l.get("uri") or "")
+                    if u:
+                        safe_links.append({"name": l.get("name"), "uri": u})
+                if not safe_links:
+                    return self._json({"ok": False, "reason": "bad_uri", "manual_url": manual,
+                                       "message": "Nexus 返回的下载地址协议或主机不受信任，已拒绝。"})
+                return self._json({"ok": True, "manual_url": manual, "links": safe_links})
             except NexusPremiumRequired as e:
                 return self._json({"ok": False, "reason": "not_premium",
                                    "manual_url": manual, "message": str(e)})
@@ -3279,7 +3322,10 @@ def make_handler(ctx: AppContext):
                     info = nx.validate_key()
                 except (NexusAuthError, NexusError) as e:
                     return self._json({"error": f"Key 校验失败：{e}"}, 400)
-                ctx.store.set_secret("nexus_api_key", key)
+                try:
+                    ctx.store.set_secret("nexus_api_key", key)
+                except SecretStorageError as e:
+                    return self._json({"error": f"无法安全保存 API Key：{e}"}, 500)
                 ctx.store.set_meta("nexus_user_name", str(info.get("name") or ""))
                 ctx.store.set_meta("nexus_is_premium", "1" if info.get("is_premium") else "0")
                 return self._json({"ok": True, "user": info.get("name"),

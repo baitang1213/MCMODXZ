@@ -1,7 +1,7 @@
 {
- "version": "1.54.30",
- "notes": "v1.54.30：安装/卸载安全加固——安装拒绝常见用户目录与非空无关目录并写入 .modxz-install.json 清单；卸载按清单删除程序文件与声明的 data 目录，不再递归清空整个安装目录（保留目录中其他文件）。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.30/MODXZ-Setup-1.54.30.exe",
- "sha256": "3ce2220ce5cc9d9d956900809b1b1d895b2ab1023f5b422da3407b7b01437b23",
- "size": 22188134
+ "version": "1.54.31",
+ "notes": "v1.54.31：安全加固（P2）——安装器拒绝符号链接/重解析点并用独占临时文件原子写入；安装清单绑定安装目录与 exe 哈希、仅登记安装器创建的 data；MODXZ- 前缀不再跳过重名保护（仅已验证更新任务保留固定名）；Nexus 下载直链前后端校验 HTTPS 官方主机；POST 先鉴权再校验请求体大小（2 MiB 上限/15 秒超时）；DPAPI 失败拒绝保存敏感值并迁移旧明文。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.31/MODXZ-Setup-1.54.31.exe",
+ "sha256": "21be9c24a54a23dda3b003cc56ae415145922f01d9af87008888c8cf36ad2c4c",
+ "size": 22304981
 }

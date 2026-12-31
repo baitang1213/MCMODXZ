@@ -201,14 +201,15 @@ def cd_filename(cd: str) -> str:
     return urllib.parse.unquote(raw)
 
 
-def unique_target(d, fname: str, used: set) -> tuple[str, Path]:
+def unique_target(d, fname: str, used: set, keep_name: bool = False) -> tuple[str, Path]:
     """目标文件已存在或被别的任务占用时自动加 (1)(2)…，避免静默覆盖已有文件。
 
-    更新安装包（MODXZ-*.exe）保持原名：更新流程按固定文件名去找它。
+    keep_name=True 仅供已验证的更新任务使用（固定文件名）；普通下载即使名字以
+    MODXZ- 开头也必须走冲突改名，不能被服务端 Content-Disposition 利用来覆盖现有文件。
     """
     d = Path(d)
     path = d / fname
-    if fname.lower().startswith("modxz-"):
+    if keep_name:
         return fname, path
     base, ext = os.path.splitext(fname)
     n = 1
@@ -392,7 +393,7 @@ class DownloadManager:
             pass
 
     def start(self, url: str, name: str = "", size: int = 0, mod_id: int | None = None,
-              strict_hosts: list | None = None) -> tuple[str, bool]:
+              strict_hosts: list | None = None, keep_name: bool = False) -> tuple[str, bool]:
         url = (url or "").strip()
         if not self._allowed(url):
             raise ValueError("仅支持 http/https 链接")
@@ -415,8 +416,9 @@ class DownloadManager:
         with self.lock:
             # 选名 + 入表放在同一把锁里，避免两个并发请求挑到同一个文件名
             used = {str(x.get("path") or "").lower() for x in self.items.values()}
-            fname, target = unique_target(d, safe_name(name), used)
+            fname, target = unique_target(d, safe_name(name), used, keep_name=bool(keep_name))
             entry = {"id": did, "url": url, "name": name, "orig_name": fname,
+                     "keep_name": bool(keep_name),
                      "size": int(size or 0), "done": 0, "state": "queued",
                      "phase": "排队中", "rate_bps": 0, "eta_s": None, "error": "", "via": "",
                      "path": str(target), "orig_path": str(target),
@@ -1064,7 +1066,8 @@ class DownloadManager:
                                 with self.lock:
                                     used = {str(x.get("path") or "").lower()
                                             for x in self.items.values() if x.get("id") != did}
-                                nn, tgt = unique_target(old_path.parent, new_name, used)
+                                nn, tgt = unique_target(old_path.parent, new_name, used,
+                                                        keep_name=bool(e.get("keep_name")))
                                 e["name"] = nn
                                 e["path"] = str(tgt)
                                 e["orig_path"] = e["path"]
@@ -1146,7 +1149,8 @@ class DownloadManager:
                         with self.lock:
                             used = {str(x.get("path") or "").lower()
                                     for x in self.items.values() if x.get("id") != e.get("id")}
-                        nn, tgt = unique_target(Path(e["path"]).parent, new_name, used)
+                        nn, tgt = unique_target(Path(e["path"]).parent, new_name, used,
+                                                keep_name=bool(e.get("keep_name")))
                         e["path"] = str(tgt)
                         e["name"] = nn
                         # 注意：临时落点固定在任务临时目录（payload），改名不影响分片路径

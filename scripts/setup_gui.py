@@ -9,12 +9,15 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import shutil
+import tempfile
 import time
 import subprocess
 import sys
+import uuid
 import winreg
 from ctypes import wintypes
 from pathlib import Path
@@ -39,22 +42,75 @@ def _user_data_dirs() -> set:
     return {home / n for n in names}
 
 
-def has_install_marker(target: Path) -> bool:
+def _is_link(p: Path) -> bool:
+    """符号链接 / Windows 重解析点（junction、mount point 等）。"""
     try:
-        raw = json.loads((Path(target) / INSTALL_MARKER).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        p = Path(p)
+        if p.is_symlink():
+            return True
+        st = os.lstat(str(p))
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    except OSError:
         return False
-    return isinstance(raw, dict) and raw.get("app") == "MODXZ"
+
+
+def _sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _norm_abs(p: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+def read_verified_marker(target: Path) -> dict | None:
+    """只接受能证明属于同一安装实例的清单：app/version=2、install_dir 匹配、exe 哈希匹配。"""
+    t = Path(target)
+    mp = t / INSTALL_MARKER
+    if _is_link(mp) or not mp.is_file():
+        return None
+    try:
+        raw = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("app") != "MODXZ" or raw.get("version") != 2:
+        return None
+    try:
+        if _norm_abs(Path(str(raw.get("install_dir") or ""))) != _norm_abs(t):
+            return None
+    except (OSError, ValueError):
+        return None
+    exe = t / "MODXZ.exe"
+    if _is_link(exe) or not exe.is_file():
+        return None
+    try:
+        if str(raw.get("exe_sha256") or "") != _sha256_file(exe):
+            return None
+    except OSError:
+        return None
+    if not isinstance(raw.get("files"), list) or not isinstance(raw.get("data_dirs"), list):
+        return None
+    return raw
+
+
+def has_install_marker(target: Path) -> bool:
+    return read_verified_marker(target) is not None
 
 
 def is_dedicated_legacy_install(target: Path) -> bool:
-    """旧版本（尚无安装标记）的专装目录：根下存在 MODXZ.exe。"""
-    return (Path(target) / "MODXZ.exe").is_file()
+    """旧版本（尚无安装标记）的专装目录：根下存在非链接的 MODXZ.exe。"""
+    exe = Path(target) / "MODXZ.exe"
+    return exe.is_file() and not _is_link(exe)
 
 
 def install_target_block_reason(target: Path) -> str | None:
     """返回不允许安装的原因；None 表示通过。"""
     t = Path(target)
+    if _is_link(t):
+        return "目标路径是符号链接/重解析点"
     if unsafe_install_dir(t):
         return "安装目录不能是盘符根目录、系统目录、用户主目录或常见用户目录"
     if t.exists():
@@ -69,21 +125,96 @@ def install_target_block_reason(target: Path) -> str | None:
     return None
 
 
-def write_install_marker(target: Path) -> None:
+def _check_no_link_components(target: Path, rel_parts: tuple[str, ...]) -> bool:
+    """从 target 到目标路径的每一级都必须是真实目录/文件，不能经过链接/重解析点。"""
+    cur = Path(target)
+    if _is_link(cur):
+        return False
+    for part in rel_parts:
+        cur = cur / part
+        if _is_link(cur):
+            return False
+    return True
+
+
+def _atomic_write_bytes(target: Path, dest_name: str, data: bytes) -> None:
+    """独占创建临时文件 + 校验路径在目标内 + 原子替换（拒绝链接/重解析点）。"""
     t = Path(target)
+    dest = t / dest_name
+    if _is_link(dest) or not _check_no_link_components(t, (dest_name,)):
+        raise ValueError(f"目的路径是符号链接/重解析点：{dest_name}")
+    fd, tmp = tempfile.mkstemp(prefix=".modxz-tmp-", dir=str(t))
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        if _is_link(dest):
+            raise ValueError(f"目的路径变成了链接：{dest_name}")
+        # 确认解析路径仍在 target 内
+        if os.path.normcase(str(dest.resolve())).startswith(
+                os.path.normcase(str(t.resolve())).rstrip("\\/") + os.sep) is False:
+            raise ValueError(f"目的路径逃出安装目录：{dest_name}")
+        os.replace(tmp, dest)
+        tmp = ""
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _atomic_copy_into(target: Path, dest_name: str, src: Path) -> None:
+    if _is_link(target / dest_name):
+        raise ValueError(f"目的路径是符号链接/重解析点：{dest_name}")
+    t = Path(target)
+    dest = t / dest_name
+    fd, tmp = tempfile.mkstemp(prefix=".modxz-tmp-", dir=str(t))
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+            out.flush()
+            os.fsync(out.fileno())
+        if _is_link(dest):
+            raise ValueError(f"目的路径变成了链接：{dest_name}")
+        if not _check_no_link_components(t, (dest_name,)):
+            raise ValueError(f"目的路径包含链接/重解析点：{dest_name}")
+        if not os.path.normcase(str(dest.resolve())).startswith(
+                os.path.normcase(str(t.resolve())).rstrip("\\/") + os.sep):
+            raise ValueError(f"目的路径逃出安装目录：{dest_name}")
+        os.replace(tmp, dest)
+        tmp = ""
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def write_install_marker(target: Path, install_id: str | None = None,
+                         data_dirs: list[str] | None = None) -> None:
+    t = Path(target)
+    exe = t / "MODXZ.exe"
     files = [INSTALL_MARKER]
     for name in ("MODXZ.exe", "icon.ico", "使用说明.txt"):
-        if (t / name).is_file():
+        p = t / name
+        if p.is_file() and not _is_link(p):
             files.append(name)
+    owned_data = [d for d in (data_dirs or []) if d == "data" and (t / d).is_dir()
+                  and not _is_link(t / d)]
     manifest = {
         "app": "MODXZ",
-        "version": 1,
+        "version": 2,
+        "install_id": install_id or uuid.uuid4().hex,
+        "install_dir": str(t.resolve()),
+        "exe_sha256": _sha256_file(exe) if (exe.is_file() and not _is_link(exe)) else "",
         "files": files,
-        "data_dirs": ["data"] if (t / "data").is_dir() else [],
+        "data_dirs": owned_data,
     }
-    tmp = t / (INSTALL_MARKER + ".tmp")
-    tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, t / INSTALL_MARKER)
+    _atomic_write_bytes(t, INSTALL_MARKER,
+                        json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8"))
 
 user32 = ctypes.windll.user32
 ole32 = ctypes.windll.ole32
@@ -220,9 +351,18 @@ def install_to(target: Path, quiet: bool = False) -> bool:
         if not quiet:
             msg(reason + "，请重新选择。", MB_ICONWARN)
         return False
+    existing_marker = read_verified_marker(target) if target.is_dir() else None
+    owned_data = [d for d in ((existing_marker or {}).get("data_dirs") or []) if d == "data"]
+    # 所有目的项及临时项都不能是符号链接/重解析点
+    for rel in (("MODXZ.exe",), ("icon.ico",), ("使用说明.txt",),
+                (INSTALL_MARKER,), ("data",), ("data", "thumbs")):
+        if _is_link(target.joinpath(*rel)) or not _check_no_link_components(target, rel):
+            if not quiet:
+                msg("安装目录中的程序文件/数据目录是符号链接或重解析点，已拒绝安装。", MB_ICONWARN)
+            return False
     target.mkdir(parents=True, exist_ok=True)
     exe_target = target / "MODXZ.exe"
-    is_update = exe_target.exists()
+    is_update = exe_target.is_file() and not _is_link(exe_target)
     if is_update:                      # 更新场景：应用可能正在运行（exe 被锁定）
         if not quiet:
             msg("检测到已安装旧版本，将自动关闭正在运行的 MODXZ…",
@@ -249,28 +389,36 @@ def install_to(target: Path, quiet: bool = False) -> bool:
             time.sleep(1.0)
     for i in range(3):                 # 句柄释放可能延迟 → 复制重试
         try:
-            shutil.copy2(PAYLOAD_EXE, exe_target)
+            _atomic_copy_into(target, "MODXZ.exe", PAYLOAD_EXE)
             break
         except PermissionError:
             if i == 2:
                 raise
             time.sleep(1.5)
     if ICON.exists():
-        shutil.copy2(ICON, target / "icon.ico")
+        _atomic_copy_into(target, "icon.ico", ICON)
     if README.exists():
-        shutil.copy2(README, target / "使用说明.txt")
+        _atomic_copy_into(target, "使用说明.txt", README)
     # 预置缩略图缓存（--add-data "data/thumbs;data/thumbs" 打入 _MEIPASS）：
     # 朋友首次安装即全命中，省去 ~40 分钟的跨境预热；更新场景不覆盖已有缓存
     preset = RES / "data" / "thumbs"
     if preset.is_dir():
-        dst = target / "data" / "thumbs"
+        data_dir = target / "data"
+        dst = data_dir / "thumbs"
         try:
+            created_data = not data_dir.exists()
+            if _is_link(data_dir) or _is_link(dst):
+                raise ValueError("data 目录是符号链接/重解析点")
             dst.mkdir(parents=True, exist_ok=True)
+            if not _check_no_link_components(target, ("data", "thumbs")):
+                raise ValueError("data/thumbs 包含链接/重解析点")
+            if created_data and "data" not in owned_data:
+                owned_data.append("data")     # 只登记安装器本次创建的 data 目录
             for f in preset.iterdir():
                 if f.is_file() and f.suffix == ".jpg":
                     d = dst / f.name
-                    if not d.exists():
-                        shutil.copy2(f, d)
+                    if not d.exists() and not _is_link(d):
+                        _atomic_copy_into(dst, f.name, f)
         except Exception:  # noqa: BLE001  预置失败不影响安装
             pass
     if is_update and not quiet:
@@ -283,7 +431,8 @@ def install_to(target: Path, quiet: bool = False) -> bool:
             subprocess.Popen([str(exe_target)], cwd=str(target))
         except Exception:  # noqa: BLE001
             pass
-    write_install_marker(target)
+    write_install_marker(target, install_id=(existing_marker or {}).get("install_id"),
+                         data_dirs=owned_data)
     icon = str(target / "icon.ico") if (target / "icon.ico").exists() else str(target / "MODXZ.exe")
     if not quiet:
         make_shortcuts(target, icon)
