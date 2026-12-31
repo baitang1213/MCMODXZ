@@ -1,7 +1,7 @@
 {
- "version": "1.54.31",
- "notes": "v1.54.31：安全加固（P2）——安装器拒绝符号链接/重解析点并用独占临时文件原子写入；安装清单绑定安装目录与 exe 哈希、仅登记安装器创建的 data；MODXZ- 前缀不再跳过重名保护（仅已验证更新任务保留固定名）；Nexus 下载直链前后端校验 HTTPS 官方主机；POST 先鉴权再校验请求体大小（2 MiB 上限/15 秒超时）；DPAPI 失败拒绝保存敏感值并迁移旧明文。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.31/MODXZ-Setup-1.54.31.exe",
- "sha256": "21be9c24a54a23dda3b003cc56ae415145922f01d9af87008888c8cf36ad2c4c",
- "size": 22304981
+ "version": "1.54.32",
+ "notes": "v1.54.32：修复退出清理临时浏览器 profile 的 bug——未确认（没有浏览器 PID）的 profile 以前永远跳过，实际不清理；现在创建者退出后可删，关闭清理可删当前进程未确认 profile；启动时也先清理上次崩溃残留。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.32/MODXZ-Setup-1.54.32.exe",
+ "sha256": "3e6b6f63f33c6736f1bdc3ef87bc0ac93a69e5f1001ae652333bc9b09cee0efa",
+ "size": 22301370
 }

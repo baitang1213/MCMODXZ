@@ -103,11 +103,14 @@ def _is_reparse(p: Path) -> bool:
         return True
 
 
-def cleanup_temp_profiles(root=None) -> int:
+def cleanup_temp_profiles(root=None, include_unconfirmed_own: bool = False) -> int:
     """只清理有 MODXZ owner 标记的专属前缀临时 profile。
 
     规则：root 的直接子目录 / 前缀 PREFIX / 读得懂 OWNER_NAME 且 owner==MODXZ /
     标记里的进程已退出（或属于当前进程且浏览器进程都已退出）/ 非链接或重解析点。
+    未 `note_profile_process` 确认过的 profile（从未真正启动浏览器）：
+      - 创建者已退出 → 可删；
+      - 创建者是当前进程 → 只有关闭清理（include_unconfirmed_own=True）才删，避免运行中误删。
     任何不确定情况一律跳过。
     """
     r = Path(root) if root is not None else Path(tempfile.gettempdir())
@@ -138,11 +141,17 @@ def cleanup_temp_profiles(root=None) -> int:
             # 非当前进程的旧目录：创建者还活着 = 可能在使用，跳过
             if owner_pid and int(owner_pid) != me and _pid_alive(owner_pid):
                 continue
-            # 状态不确定一律跳过：没有实际 browser pid 记录的 profile 不清
             if not procs:
-                continue
-            # 有实际浏览器进程仍存活或状态不确定 → 跳过
-            if any(_pid_alive(x) for x in procs):
+                # 没有浏览器 PID：从未确认启动过浏览器。创建者已退出可删；
+                # 创建者是当前进程时只有关闭清理才删。
+                if mark.get("confirmed"):
+                    continue
+                if not owner_pid:
+                    continue
+                if int(owner_pid) == me and not include_unconfirmed_own:
+                    continue
+            elif any(_pid_alive(x) for x in procs):
+                # 有实际浏览器进程仍存活或状态不确定 → 跳过
                 continue
             shutil.rmtree(p, ignore_errors=True)
             if not p.exists():

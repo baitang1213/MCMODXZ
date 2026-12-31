@@ -68,7 +68,7 @@ def _cleanup_temp_profiles() -> None:
     """退出时清理本项目自己创建、已无人使用的临时浏览器 profile。"""
     try:
         from temp_profile import cleanup_temp_profiles as _ctp
-        n = _ctp()
+        n = _ctp(include_unconfirmed_own=True)
         if n:
             print(f"[i] 退出清理：已删除 {n} 个临时浏览器 profile")
     except Exception as e:  # noqa: BLE001
@@ -84,7 +84,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.31"
+APP_VERSION = "1.54.32"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。

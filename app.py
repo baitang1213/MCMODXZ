@@ -507,7 +507,7 @@ def cleanup_temp_profiles() -> None:
     """退出时清理本项目自己创建、已无人使用的临时浏览器 profile。"""
     try:
         from temp_profile import cleanup_temp_profiles as _ctp
-        n = _ctp()
+        n = _ctp(include_unconfirmed_own=True)
         if n:
             print(f"[i] 退出清理：已删除 {n} 个临时浏览器 profile")
     except Exception as e:  # noqa: BLE001
@@ -622,6 +622,13 @@ def main() -> int:
 
     data_dir = Path(args.data)
     data_dir.mkdir(parents=True, exist_ok=True)
+
+    # 启动先清上次崩溃/强杀留下的临时浏览器 profile（创建者已退出的才删）
+    try:
+        from temp_profile import cleanup_temp_profiles as _ctp_start
+        _ctp_start()
+    except Exception:  # noqa: BLE001
+        pass
 
     # 日志兜底：pythonw 下 sys.stdout/stderr 为 None，直接 print 会崩
     log_file = open(data_dir / "app.log", "a", encoding="utf-8")
