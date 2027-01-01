@@ -1,7 +1,7 @@
 {
- "version": "1.54.32",
- "notes": "v1.54.32：修复退出清理临时浏览器 profile 的 bug——未确认（没有浏览器 PID）的 profile 以前永远跳过，实际不清理；现在创建者退出后可删，关闭清理可删当前进程未确认 profile；启动时也先清理上次崩溃残留。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.32/MODXZ-Setup-1.54.32.exe",
- "sha256": "3e6b6f63f33c6736f1bdc3ef87bc0ac93a69e5f1001ae652333bc9b09cee0efa",
- "size": 22301370
+ "version": "1.54.33",
+ "notes": "v1.54.33：补预览新增单个强特征词（≥8 字符）精确匹配兜底，修复 Ashley_YourBride 下 Hair/Outfit 未匹配；安装器支持全量缓存 zip 预置与递归缓存复制。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.33/MODXZ-Setup-1.54.33.exe",
+ "sha256": "5e098ba76858b0f35657b8e84782cff94f3a8031fd78ff09ad5b3034630cb14b",
+ "size": 22306804
 }

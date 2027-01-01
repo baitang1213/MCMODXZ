@@ -84,7 +84,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.32"
+APP_VERSION = "1.54.33"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -401,6 +401,15 @@ def _score_word_overlap(a: set, b: set) -> int:
     if max(len(w) for w in matched) < 6:
         return 0
     return sum(len(w) for w in matched)
+
+
+def _score_strong_exact_word(a: set, b: set) -> int:
+    """单个精确相等的强特征词（≥8 字符）得分；用于泛目录名下的唯一长词兜底。"""
+    if not a or not b:
+        return 0
+    common = a & b
+    longest = max((len(w) for w in common), default=0)
+    return longest if longest >= 8 else 0
 
 
 def _pick_preview_match(scored: list, parent_scored: list):
@@ -1006,6 +1015,19 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
                     # 用“目录+文件名”的签名词再匹配一次（Zankou_Lingerie_Nighty_P → Zankou Lingerie Outfit）
                     dw = _dir_signature_words(d)
                     if dw:
+                        # 先看单个强特征词的精确匹配（≥8 字符，如 yourbride）：
+                        # 泛词组合（Ashley+Outfit）可能命中很多同名角色 Mod，不能压过唯一长词
+                        strong = []
+                        for mid, name, thumb, nname, g, nkey in mods:
+                            longest = _score_strong_exact_word(dw, mod_words.get(mid) or set())
+                            if longest:
+                                strong.append((longest, mid, name, thumb, g))
+                        strong.sort(key=lambda x: x[0], reverse=True)
+                        if strong and (len(strong) == 1
+                                       or strong[1][0] <= strong[0][0] * 0.6):
+                            best = strong[0]
+                            used_prefer = False
+                    if not best and dw:
                         wscored = []
                         for mid, name, thumb, nname, g, nkey in mods:
                             sc = _score_word_overlap(dw, mod_words.get(mid) or set())

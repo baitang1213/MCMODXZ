@@ -19,6 +19,7 @@ import subprocess
 import sys
 import uuid
 import winreg
+import zipfile
 from ctypes import wintypes
 from pathlib import Path
 
@@ -414,12 +415,60 @@ def install_to(target: Path, quiet: bool = False) -> bool:
                 raise ValueError("data/thumbs 包含链接/重解析点")
             if created_data and "data" not in owned_data:
                 owned_data.append("data")     # 只登记安装器本次创建的 data 目录
-            for f in preset.iterdir():
-                if f.is_file() and f.suffix == ".jpg":
-                    d = dst / f.name
+            for f in preset.rglob("*.jpg"):
+                if not f.is_file() or _is_link(f):
+                    continue
+                rel = f.relative_to(preset)
+                sub = dst.joinpath(*rel.parts[:-1])
+                try:
+                    if _is_link(sub) or not _check_no_link_components(
+                            target, ("data", "thumbs") + rel.parts[:-1]):
+                        continue
+                    sub.mkdir(parents=True, exist_ok=True)
+                    d = sub / f.name
                     if not d.exists() and not _is_link(d):
-                        _atomic_copy_into(dst, f.name, f)
+                        _atomic_copy_into(sub, f.name, f)
+                except OSError:
+                    continue
         except Exception:  # noqa: BLE001  预置失败不影响安装
+            pass
+    # 全量缓存包：缩略图打成单个 data/thumbs.zip，避免 PyInstaller 单文件内几万个小文件
+    preset_zip = RES / "data" / "thumbs.zip"
+    if preset_zip.is_file():
+        data_dir = target / "data"
+        dst = data_dir / "thumbs"
+        try:
+            created_data = not data_dir.exists()
+            if _is_link(data_dir) or _is_link(dst):
+                raise ValueError("data 目录是符号链接/重解析点")
+            dst.mkdir(parents=True, exist_ok=True)
+            if not _check_no_link_components(target, ("data", "thumbs")):
+                raise ValueError("data/thumbs 包含链接/重解析点")
+            if created_data and "data" not in owned_data:
+                owned_data.append("data")
+            with zipfile.ZipFile(preset_zip) as zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    name = info.filename.replace("\\", "/")
+                    if not name.lower().endswith(".jpg"):
+                        continue
+                    parts = [p for p in name.split("/") if p not in ("", ".")]
+                    if not parts or any(p == ".." or ":" in p for p in parts):
+                        continue
+                    sub = dst.joinpath(*parts[:-1])
+                    try:
+                        if _is_link(sub) or not _check_no_link_components(
+                                target, ("data", "thumbs") + tuple(parts[:-1])):
+                            continue
+                        sub.mkdir(parents=True, exist_ok=True)
+                        d = sub / parts[-1]
+                        if d.exists() or _is_link(d):
+                            continue
+                        _atomic_write_bytes(sub, parts[-1], zf.read(info))
+                    except Exception:  # noqa: BLE001
+                        continue
+        except Exception:  # noqa: BLE001
             pass
     if is_update and not quiet:
         try:
