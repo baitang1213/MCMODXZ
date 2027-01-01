@@ -39,6 +39,7 @@ IMAGE_HOSTS = {
 MAX_REDIRECTS = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 GB_PROXY_DEFAULT = ""  # 云端图片代理地址只从设置项 gb_proxy_base 读取，源码不写死
+CLOUD_PROXY_ENABLED = False  # 公开构建关闭云端代理；本地专用构建单独开启
 _CLOUD_PREFIX = {
     "images.gamebanana.com": "/gb",
     "staticdelivery.nexusmods.com": "/nx",
@@ -51,6 +52,8 @@ _PROXY_LOCK = threading.Lock()
 
 def allow_image_proxy(base_url: str) -> str:
     """登记自建图片代理地址；返回规范化 base（不含尾 /），非法返回空串。"""
+    if not CLOUD_PROXY_ENABLED:
+        return ""
     b = str(base_url or "").strip().rstrip("/")
     if not b:
         return ""

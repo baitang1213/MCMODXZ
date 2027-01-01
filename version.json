@@ -1,7 +1,7 @@
 {
- "version": "1.54.41",
- "notes": "v1.54.41：列表缩略图统一云端优先并回落直连；GB 预热与列表改 530，Nexus 用大图 picture 并修复跨游戏 id 重复取错图；模序/Nexus/GB 图片代理地址改为设置项 gb_proxy_base，不写死服务器地址。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.41/MODXZ-Setup-1.54.41.exe",
- "sha256": "7c5b56d0d2b8525a0fb007b09fd218962396b5201c21ff91ba7eac79e08c3fa0",
- "size": 32195047
+ "version": "1.54.42",
+ "notes": "v1.54.42：公开版关闭云端图片代理，恢复直连 GameBanana / Nexus / 模序原图并保留本地缩略图缓存；本地专用版仍可启用云端代理。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.42/MODXZ-Setup-1.54.42.exe",
+ "sha256": "6627fc379b298175e3d8f235af8f25b7b261783c9fa9cc8b42e0f3f7b1c658c7",
+ "size": 32194871
 }
