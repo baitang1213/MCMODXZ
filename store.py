@@ -1165,6 +1165,17 @@ CREATE INDEX IF NOT EXISTS idx_nx_fetched   ON nexus_mods(files_fetched);""")
             d["files"] = []
         return d
 
+    def nexus_thumb_of(self, mod_id: int, game: str = "wuwa", prefer_picture: bool = False) -> str:
+        """Nexus 缩略图/原图 URL（必须按 game+id 查，id 在不同游戏间会重复）。"""
+        row = self._conn().execute(
+            "SELECT thumb, picture FROM nexus_mods WHERE id=? AND game=? LIMIT 1",
+            (int(mod_id), str(game or "wuwa"))).fetchone()
+        if not row:
+            return ""
+        if prefer_picture:
+            return str(row["picture"] or row["thumb"] or "")
+        return str(row["thumb"] or row["picture"] or "")
+
     def nexus_stats(self, game: str = "wuwa") -> dict:
         conn = self._conn()
         sfx = "" if game == "wuwa" else ("__" + game)

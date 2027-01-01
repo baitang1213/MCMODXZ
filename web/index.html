@@ -1771,7 +1771,7 @@ function thumbHtml(m) {
   const rated = !!m.rated;
   if (!m.thumb) return `<div class="ph">${rated ? "18+" : "无图"}</div>`;
   // 走本地缩略图代理：命中 <10ms；未命中 302 到图床，同时后台预热
-  return `<img loading="lazy" decoding="async" src="/api/thumb/${m.id}?s=220&v=3"
+  return `<img loading="lazy" decoding="async" src="/api/thumb/${m.id}?s=530&v=3"
     class="${rated && BLUR ? "blurred" : ""}"
     data-thumb="${m.id}" data-mid="${esc(m.thumb)}" data-big="${esc(bigThumbUrl(m.thumb))}"
     data-cap="${esc(m.name)}" title="点击放大查看" alt="">`;
@@ -2429,9 +2429,12 @@ async function nxLoad(append = false) {
 
 function nxThumb(m) {
   if (!m.thumb) return `<div class="ph">${m.adult ? "18+" : "无图"}</div>`;
-  return `<img loading="lazy" decoding="async" src="${esc(m.thumb)}" class="${m.adult && BLUR ? "blurred" : ""}"
-    data-thumb="${m.id}" data-big="${esc(m.picture || m.thumb)}" data-cap="${esc(m.name)}"
-    title="点击放大查看" alt="">`;
+  const game = encodeURIComponent(S.game || "wuwa");
+  const u = `/api/thumb/${m.id}?s=530&src=nexus&game=${game}&v=${encodeURIComponent(m.updated_ts || "3")}`;
+  const big = `/api/thumb/${m.id}?s=orig&src=nexus&game=${game}&v=${encodeURIComponent(m.updated_ts || "3")}`;
+  return `<img loading="lazy" decoding="async" src="${esc(u)}" class="${m.adult && BLUR ? "blurred" : ""}"
+    data-thumb="${m.id}" data-big="${esc(big)}" data-cap="${esc(m.name)}"
+    title="点击放大查看" alt="" onerror="mdImgFail(this)">`;
 }
 
 function nxStatusHtml(m) {

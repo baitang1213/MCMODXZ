@@ -49,7 +49,8 @@ from modulus_client import GAME_IDS as MODULUS_GAME_IDS          # noqa: E402
 from server import create_server                # noqa: E402
 from store import Store                         # noqa: E402
 from tasks import TaskManager                   # noqa: E402
-from thumb_cache import ThumbCache, size_url   # noqa: E402
+from thumb_cache import (ThumbCache, size_url, gb_candidates,   # noqa: E402
+                         GB_PROXY_DEFAULT)
 
 APP_MARKER = "MODXZ"
 EDGE_PATHS = (
@@ -554,9 +555,14 @@ def _warm_thumbs(thumbs, store, batch: int = 60) -> None:
         rows = store._conn().execute(
             "SELECT id, thumb FROM mods WHERE thumb IS NOT NULL AND thumb!='' "
             "ORDER BY COALESCE(updated_ts, 0) DESC").fetchall()
+        raw_proxy = store.get_meta("gb_proxy_base")
+        if raw_proxy is None:
+            raw_proxy = GB_PROXY_DEFAULT
+        proxy_base = str(raw_proxy or "")
         buf = []
         for mid, url in rows:
-            buf.append((mid, size_url(url, 220)))
+            u = size_url(url, 530)
+            buf.append((mid, u, gb_candidates(proxy_base, u)))
             if len(buf) >= batch:
                 thumbs.enqueue(buf)
                 buf = []
@@ -678,8 +684,11 @@ def main() -> int:
                               downloads_dir=data_dir.parent / "downloads",
                               thumbs=thumbs)
         port = int(getattr(httpd, "server_port", port) or port)
-        threading.Thread(target=_warm_thumbs, args=(thumbs, store), daemon=True,
-                         name="thumb-warm").start()
+        # 默认不整库预热：云端每 2 小时自动更新图片缓存，本地只在列表/补预览时才向云端取图。
+        # 需要本机全量缓存时把 meta local_warm_all 设为 1。
+        if (store.get_meta("local_warm_all") or "0") == "1":
+            threading.Thread(target=_warm_thumbs, args=(thumbs, store), daemon=True,
+                             name="thumb-warm").start()
     except OSError as e:
         # 端口被占 = 已有实例（如安装器重启竞态）→ 打开它的窗口即可，绝不开第二个实例
         prev = existing_instance(data_dir)

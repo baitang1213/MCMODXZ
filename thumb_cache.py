@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import hashlib
-import http.client
 import os
 import queue
 import re
@@ -39,10 +38,116 @@ IMAGE_HOSTS = {
 }
 MAX_REDIRECTS = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+GB_PROXY_DEFAULT = ""  # 云端图片代理地址只从设置项 gb_proxy_base 读取，源码不写死
+_CLOUD_PREFIX = {
+    "images.gamebanana.com": "/gb",
+    "staticdelivery.nexusmods.com": "/nx",
+    "modulus.top": "/md",
+    "i.ibb.co": "/ib",
+}
+_PROXY_HOSTS: set[str] = set()
+_PROXY_LOCK = threading.Lock()
 
-# 走系统代理抓图（与下载器/列表一致）：GB 图床直连常被限速到几乎不动，
-# 而 http.client 裸连没有代理时会卡在 read 上几十秒，导致“图片加载不出来”。
-_IMG_OPENER = urllib.request.build_opener()
+
+def allow_image_proxy(base_url: str) -> str:
+    """登记自建图片代理地址；返回规范化 base（不含尾 /），非法返回空串。"""
+    b = str(base_url or "").strip().rstrip("/")
+    if not b:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(b)
+        host = (p.hostname or "").lower()
+        if (p.scheme in ("http", "https") and host and p.username is None
+                and p.password is None):
+            with _PROXY_LOCK:
+                _PROXY_HOSTS.add(host)
+            return b
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def _cloud_origin(base_url: str) -> str:
+    b = allow_image_proxy(base_url)
+    for suf in ("/gb", "/nx", "/md", "/ib", "/pi", "/pj"):
+        if b.endswith(suf):
+            return b[:-len(suf)]
+    return b
+
+
+def cloud_candidates(base_url: str, url: str) -> list[str]:
+    """所有图床 → 云端固定路径代理优先，直连兜底；缓存键仍用原始 url。"""
+    origin = _cloud_origin(base_url)
+    if not origin:
+        return [url] if url else []
+    try:
+        p = urllib.parse.urlsplit(str(url or ""))
+        host = (p.hostname or "").lower()
+        prefix = _CLOUD_PREFIX.get(host)
+        if not prefix:
+            return [url] if url else []
+        cand = origin + prefix + p.path
+        if p.query:
+            cand += "?" + p.query
+        if not _valid_image_url(cand):
+            return [url] if url else []
+        return [cand, url] if cand != url else ([url] if url else [])
+    except Exception:  # noqa: BLE001
+        return [url] if url else []
+
+
+def gb_proxy_url(base_url: str, url: str) -> str:
+    """把 GB 图片 URL 映射到代理地址；非 GB 图片或代理非法返回空串。"""
+    base = allow_image_proxy(base_url)
+    if not base:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(str(url or ""))
+        if (p.hostname or "").lower() != "images.gamebanana.com":
+            return ""
+        if not p.path.startswith("/img/"):
+            return ""
+        origin = _cloud_origin(base)
+        cand = origin + "/gb" + p.path
+        return cand if _valid_image_url(cand) else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def gb_candidates(base_url: str, url: str) -> list[str]:
+    """候选顺序：代理优先，直连兜底；缓存键仍用原始 url。"""
+    proxy = gb_proxy_url(base_url, url)
+    return [proxy, url] if proxy and proxy != url else ([url] if url else [])
+
+
+_TLS = threading.local()
+
+
+def _get_session():
+    """每个线程一个 requests.Session：worker 持久复用连接，避免每张图重新 TLS 握手。
+
+    代理沿用系统/环境代理（与原先 urllib opener 行为一致）；Session 只在当前线程用，
+    不跨线程共享。
+    """
+    s = getattr(_TLS, "session", None)
+    if s is not None:
+        return s
+    import requests
+    s = requests.Session()
+    try:
+        proxies = urllib.request.getproxies()
+    except Exception:  # noqa: BLE001
+        proxies = {}
+    proxies = {k: v for k, v in proxies.items() if k in ("http", "https") and v}
+    s.trust_env = False              # 代理已显式从 getproxies() 读取（含 Windows 注册表）
+    if proxies:
+        s.proxies.update(proxies)
+    s.headers.update({"User-Agent": USER_AGENT, "Accept": ACCEPT_IMAGE})
+    adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=16, max_retries=0)
+    s.mount("https://", adapter)
+    s.mount("http://", adapter)
+    _TLS.session = s
+    return s
 
 
 def image_mime(data: bytes) -> str:
@@ -72,7 +177,11 @@ def image_mime(data: bytes) -> str:
 def _valid_image_url(url: str) -> bool:
     try:
         p = urllib.parse.urlsplit(str(url or ""))
-        return (p.scheme == "https" and (p.hostname or "").lower() in IMAGE_HOSTS
+        host = (p.hostname or "").lower()
+        if host in _PROXY_HOSTS:
+            return (p.scheme in ("http", "https") and p.username is None
+                    and p.password is None)
+        return (p.scheme == "https" and host in IMAGE_HOSTS
                 and p.username is None and p.password is None and p.port in (None, 443))
     except Exception:  # noqa: BLE001
         return False
@@ -100,7 +209,7 @@ def small_url(url: str) -> str:
 
 
 class ThumbCache:
-    def __init__(self, root: str | Path, workers: int = 20, timeout: float = 25.0,
+    def __init__(self, root: str | Path, workers: int = 40, timeout: float = 25.0,
                  cap_bytes: int = 0):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -218,36 +327,45 @@ class ThumbCache:
     @staticmethod
     def _fetch(url: str, conns: dict, timeout: float, deadline: float | None = None,
                attempts: int = 3) -> bytes | None:
-        """抓单张图。走系统代理（urllib opener）：http.client 直连图床会卡死几十秒。"""
+        """抓单张图。每线程 requests.Session 复用连接；重定向逐跳校验白名单。"""
+        session = _get_session()
         for attempt in range(max(1, int(attempts))):
             if not _valid_image_url(url):
                 return None
             try:
-                req = urllib.request.Request(
-                    url, headers={"User-Agent": USER_AGENT, "Accept": ACCEPT_IMAGE})
-                with _IMG_OPENER.open(req, timeout=timeout) as r:
-                    final = r.geturl() or url
-                    if not _valid_image_url(final):
-                        return None
-                    cl = r.headers.get("Content-Length")
-                    if cl and str(cl).isdigit() and int(cl) > MAX_IMAGE_BYTES:
-                        raise OSError("image too large")
-                    chunks: list[bytes] = []
-                    total = 0
-                    while True:
-                        chunk = r.read(64 * 1024)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > MAX_IMAGE_BYTES:
+                cur = url
+                for _hop in range(MAX_REDIRECTS + 1):
+                    if not _valid_image_url(cur):
+                        raise OSError("redirect host not allowed")
+                    with session.get(cur, timeout=timeout, allow_redirects=False, stream=True) as r:
+                        if r.status_code in (301, 302, 303, 307, 308):
+                            loc = r.headers.get("Location") or ""
+                            nxt = urllib.parse.urljoin(cur, loc)
+                            if not _valid_image_url(nxt):
+                                raise OSError("redirect host not allowed")
+                            cur = nxt
+                            continue
+                        if r.status_code != 200:
+                            raise OSError(f"http {r.status_code}")
+                        cl = r.headers.get("Content-Length")
+                        if cl and str(cl).isdigit() and int(cl) > MAX_IMAGE_BYTES:
                             raise OSError("image too large")
-                        chunks.append(chunk)
-                        if deadline and time.time() > deadline:
-                            raise TimeoutError("exceeds per-task deadline")
-                data = b"".join(chunks)
-                if not image_mime(data):
-                    raise OSError("response is not an image")
-                return data
+                        chunks: list[bytes] = []
+                        total = 0
+                        for chunk in r.iter_content(64 * 1024):
+                            if not chunk:
+                                continue
+                            total += len(chunk)
+                            if total > MAX_IMAGE_BYTES:
+                                raise OSError("image too large")
+                            chunks.append(chunk)
+                            if deadline and time.time() > deadline:
+                                raise TimeoutError("exceeds per-task deadline")
+                        data = b"".join(chunks)
+                    if not image_mime(data):
+                        raise OSError("response is not an image")
+                    return data
+                raise OSError("too many redirects")
             except Exception:  # noqa: BLE001  换下一次重试
                 if attempt + 1 < max(1, int(attempts)):
                     time.sleep(0.4 * (attempt + 1))

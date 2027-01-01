@@ -33,7 +33,8 @@ from nexus_client import (NexusAuthError, NexusClient, NexusError,
 from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
                    SecretStorageError, files_sig, iso_utc, normalize_published,
                    sort_files, _safe_ids)
-from thumb_cache import size_url, small_url, image_mime
+from thumb_cache import (size_url, small_url, image_mime, gb_candidates,
+                         cloud_candidates, GB_PROXY_DEFAULT)
 from tasks import TaskBusy, TaskManager
 from char_cn_lookup import lookup_char_cn_status
 from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout, fetch_mod_image_url as modulus_fetch_image_url, fetch_mod_netdisk as modulus_fetch_netdisk)
@@ -84,7 +85,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.33"
+APP_VERSION = "1.54.41"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -1045,10 +1046,14 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
                     continue
                 _, mid, name, thumb, _g = best
                 # 预览优先用 530 档（通常几十 KB）；失败再回退原图。
+                raw_proxy = ctx.store.get_meta("gb_proxy_base")
+                if raw_proxy is None:
+                    raw_proxy = GB_PROXY_DEFAULT
                 urls = []
                 for u in (size_url(thumb, 530), size_url(thumb, "orig")):
-                    if u and u not in urls:
-                        urls.append(u)
+                    for c in gb_candidates(str(raw_proxy or ""), u):
+                        if c and c not in urls:
+                            urls.append(c)
                 if ctx.thumbs and urls:
                     jobs.append((idx, d, urls, used_prefer))
                 else:
@@ -2135,13 +2140,24 @@ def make_handler(ctx: AppContext):
                         filters["ids"] = self._ids(qs)
                     total, items = ctx.store.query_mods(filters, page, perpage)
                     if ctx.thumbs:
-                        # 预热当前页 + 下一页：用户体验路径，插队优先
+                        # 预热当前页 + 下一页：列表用 220 档；有云端代理时同时带代理候选
                         try:
-                            ctx.thumbs.enqueue([(m["id"], m.get("thumb")) for m in items],
-                                               urgent=True)
+                            raw_proxy = ctx.store.get_meta("gb_proxy_base")
+                            if raw_proxy is None:
+                                raw_proxy = GB_PROXY_DEFAULT
+
+                            def _enq_thumbs(rows):
+                                buf = []
+                                for m in rows:
+                                    u = size_url(m.get("thumb") or "", 530)
+                                    if u:
+                                        buf.append((m["id"], u,
+                                                    gb_candidates(str(raw_proxy or ""), u)))
+                                if buf:
+                                    ctx.thumbs.enqueue(buf, urgent=True)
+                            _enq_thumbs(items)
                             _, nxt = ctx.store.query_mods(filters, page + 1, perpage)
-                            ctx.thumbs.enqueue([(m["id"], m.get("thumb")) for m in nxt],
-                                               urgent=True)
+                            _enq_thumbs(nxt)
                         except Exception:  # noqa: BLE001  预热失败不影响列表
                             pass
                     return self._json({"total": total, "page": page,
@@ -2466,6 +2482,12 @@ def make_handler(ctx: AppContext):
                     upd = body.get("update_url")
                     if upd is not None:
                         ctx.store.set_meta("update_url", str(upd).strip()[:300])
+                    gpb = body.get("gb_proxy_base")
+                    if gpb is not None:
+                        gpb = str(gpb).strip().rstrip("/")[:300]
+                        if gpb and not gpb.lower().startswith(("http://", "https://")):
+                            return self._json({"error": "GB 图片代理地址必须是 http:// 或 https:// 开头"}, 400)
+                        ctx.store.set_meta("gb_proxy_base", gpb)
                     ft = body.get("fetch_threads")
                     if ft is not None:
                         try:
@@ -2645,14 +2667,21 @@ def make_handler(ctx: AppContext):
                 want_force = _retry.isdigit() and int(_retry) > 0
                 info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                 orig_first = (rendition == "orig")
+                raw_proxy = ctx.store.get_meta("gb_proxy_base")
+                if raw_proxy is None:
+                    raw_proxy = GB_PROXY_DEFAULT
+                proxy_base = str(raw_proxy or "")
 
                 def _cands(inf):
                     order = ((inf.get("orig"), inf.get("preview")) if orig_first
                              else (inf.get("preview"), inf.get("orig")))
                     out = []
                     for u in order:
-                        if u and _valid_image_url(u) and u not in out:
-                            out.append(u)
+                        if not u:
+                            continue
+                        for c in cloud_candidates(proxy_base, u):
+                            if c and _valid_image_url(c) and c not in out:
+                                out.append(c)
                     return out
 
                 cache_key = info.get("cache_key") or f"modulus:{_mg}:{mid_i}:{rendition}"
@@ -2670,7 +2699,10 @@ def make_handler(ctx: AppContext):
                         info = ctx.store.modulus_image_info(mid_i, _mg, rendition=rendition)
                         cands = _cands(info)
                         # 只尝试刚解析出的原图；不要再用 force 重抓刚失败并已负缓存的预览。
-                        retry_cands = _modulus_detail_retry_candidates(orig)
+                        retry_cands = []
+                        for c in cloud_candidates(proxy_base, orig):
+                            if c and _valid_image_url(c) and c not in retry_cands:
+                                retry_cands.append(c)
                         if ctx.thumbs and retry_cands:
                             data = ctx.thumbs.fetch_now(mid_i, cache_key, retry_cands, timeout=3.0,
                                                         force=False)
@@ -2695,15 +2727,55 @@ def make_handler(ctx: AppContext):
                     self.end_headers()
                     return
                 return self._json({"error": "该 mod 没有缩略图"}, 404)
+            if _src == "nexus":
+                from thumb_cache import _valid_image_url
+                mid_i = int(mid)
+                _ng = (qs or {}).get("game", ["wuwa"])[0] or "wuwa"
+                raw_proxy = ctx.store.get_meta("gb_proxy_base")
+                if raw_proxy is None:
+                    raw_proxy = GB_PROXY_DEFAULT
+                thumb = ctx.store.nexus_thumb_of(mid_i, _ng,
+                                                  prefer_picture=(size in (530, "orig")))
+                if not thumb:
+                    return self._json({"error": "该 mod 没有缩略图"}, 404)
+                cands = [c for c in cloud_candidates(str(raw_proxy or ""), thumb)
+                         if c and _valid_image_url(c)]
+                if not cands:
+                    return self._json({"error": "该 mod 没有缩略图"}, 404)
+                cache_key = f"nexus:{_ng}:{thumb}"
+                data = ctx.thumbs.get_by_key(mid_i, cache_key) if ctx.thumbs else None
+                if not data and ctx.thumbs:
+                    data = ctx.thumbs.fetch_now(mid_i, cache_key, cands, timeout=6.0)
+                if data:
+                    self.send_response(200)
+                    self.send_header("Content-Type", image_mime(data) or "image/jpeg")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Cache-Control", "public, max-age=604800, immutable")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                if ctx.thumbs:
+                    ctx.thumbs.enqueue_candidates([(mid_i, cache_key, cands)], urgent=True)
+                self.send_response(302)
+                self.send_header("Location", cands[0])
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             url = size_url(ctx.store.thumb_of(int(mid)), size)
             if not url:
                 return self._json({"error": "该 mod 没有缩略图"}, 404)
+            raw_proxy = ctx.store.get_meta("gb_proxy_base")
+            if raw_proxy is None:
+                raw_proxy = GB_PROXY_DEFAULT
+            cands = gb_candidates(str(raw_proxy or ""), url)
+            proxy_url = cands[0] if len(cands) > 1 and cands[0] != url else ""
             data = ctx.thumbs.get(int(mid), url) if ctx.thumbs else None
-            if not data and ctx.thumbs and _HAS_SYSTEM_PROXY:
-                # 不要 302 让浏览器直连图床：GameBanana 图片带防盗链，浏览器 Referer 是
-                # 127.0.0.1 会被拒 → 新 Mod 首帧“加载不出来”，等后台预热后 F5 才正常。
-                # 这里由服务端带正确 Referer 同步抓一次（最多 5 秒），直接回图。
-                data = ctx.thumbs.fetch_now(int(mid), url, [url], timeout=8.0)
+            if not data and ctx.thumbs and (proxy_url or _HAS_SYSTEM_PROXY):
+                # 代理配置存在或系统有代理时由服务端同步抓一次，直接回图；
+                # 否则仍 302 让浏览器直连，同时后台预热。
+                data = ctx.thumbs.fetch_now(int(mid), url, cands,
+                                            timeout=6.0 if proxy_url else 8.0)
             if data:
                 self.send_response(200)
                 self.send_header("Content-Type", image_mime(data) or "image/jpeg")
@@ -2713,9 +2785,9 @@ def make_handler(ctx: AppContext):
                 self.wfile.write(data)
                 return
             if ctx.thumbs:
-                ctx.thumbs.enqueue([(int(mid), url)], urgent=True)
+                ctx.thumbs.enqueue_candidates([(int(mid), url, cands)], urgent=True)
             self.send_response(302)
-            self.send_header("Location", url)
+            self.send_header("Location", proxy_url or url)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -2791,9 +2863,23 @@ def make_handler(ctx: AppContext):
                 total, items = ctx.store.modulus_query(_mf, page, perpage)
                 if ctx.thumbs:
                     try:
-                        ctx.thumbs.enqueue([(m["id"], ctx.store.modulus_image_url(m["id"], _mg)) for m in items], urgent=True)
-                        _nt, _nx = ctx.store.modulus_query(_mf, page + 1, perpage)
-                        ctx.thumbs.enqueue([(m["id"], ctx.store.modulus_image_url(m["id"], _mg)) for m in _nx], urgent=True)
+                        raw_proxy = ctx.store.get_meta("gb_proxy_base")
+                        if raw_proxy is None:
+                            raw_proxy = GB_PROXY_DEFAULT
+                        _, _nx = ctx.store.modulus_query(_mf, page + 1, perpage)
+                        buf = []
+                        for m in list(items) + list(_nx):
+                            key, cands = ctx.store.modulus_image_candidates(
+                                m["id"], _mg, rendition="preview")
+                            cc = []
+                            for u in cands:
+                                for c in cloud_candidates(str(raw_proxy or ""), u):
+                                    if c and c not in cc:
+                                        cc.append(c)
+                            if cc:
+                                buf.append((m["id"], key, cc))
+                        if buf:
+                            ctx.thumbs.enqueue(buf, urgent=True)
                     except Exception:  # noqa: BLE001
                         pass
                 return self._json({"total": total, "page": page, "perpage": perpage, "items": items})
@@ -2885,6 +2971,23 @@ def make_handler(ctx: AppContext):
                 _nf = self._nexus_filters(qs)
                 if "ids" in qs: _nf["ids"] = self._ids(qs)
                 total, items = ctx.store.nexus_query(_nf, page, perpage)
+                if ctx.thumbs:
+                    try:
+                        raw_proxy = ctx.store.get_meta("gb_proxy_base")
+                        if raw_proxy is None:
+                            raw_proxy = GB_PROXY_DEFAULT
+                        buf = []
+                        _ngx = _nf.get("game") or "wuwa"
+                        for m in items:
+                            th = m.get("picture") or m.get("thumb") or ""
+                            if th:
+                                key = f"nexus:{_ngx}:{th}"
+                                buf.append((m["id"], key,
+                                            cloud_candidates(str(raw_proxy or ""), th)))
+                        if buf:
+                            ctx.thumbs.enqueue(buf, urgent=True)
+                    except Exception:  # noqa: BLE001
+                        pass
                 return self._json({"total": total, "page": page, "perpage": perpage, "items": items})
             if path.startswith("/api/nexus/mods/"):
                 rest = [p for p in path[len("/api/nexus/mods/"):].split("/") if p]
