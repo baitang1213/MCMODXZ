@@ -38,8 +38,9 @@ IMAGE_HOSTS = {
 }
 MAX_REDIRECTS = 4
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
-GB_PROXY_DEFAULT = ""  # 云端图片代理地址只从设置项 gb_proxy_base 读取，源码不写死
+GB_PROXY_DEFAULT = ""  # 公开版不写死代理地址
 CLOUD_PROXY_ENABLED = False  # 公开构建关闭云端代理；本地专用构建单独开启
+THUMB_SIZE = 220  # 列表/补预览默认档：公开版 220，本地私有构建 530
 _CLOUD_PREFIX = {
     "images.gamebanana.com": "/gb",
     "staticdelivery.nexusmods.com": "/nx",

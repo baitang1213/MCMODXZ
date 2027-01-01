@@ -1,7 +1,7 @@
 {
- "version": "1.54.42",
- "notes": "v1.54.42：公开版关闭云端图片代理，恢复直连 GameBanana / Nexus / 模序原图并保留本地缩略图缓存；本地专用版仍可启用云端代理。",
- "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.42/MODXZ-Setup-1.54.42.exe",
- "sha256": "6627fc379b298175e3d8f235af8f25b7b261783c9fa9cc8b42e0f3f7b1c658c7",
- "size": 32194871
+ "version": "1.54.43",
+ "notes": "v1.54.43：公开版列表缩略图默认 220 档（GB/Nexus 小图），云端代理关闭；本地私有云端版保留 530 档与云端加速。",
+ "url": "https://github.com/baitang1213/MCMODXZ/releases/download/v1.54.43/MODXZ-Setup-1.54.43.exe",
+ "sha256": "26110b35e3713b59e5db159e1127f04657ed888f1dee51e6af49a963d88ae08c",
+ "size": 32195442
 }

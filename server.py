@@ -34,7 +34,7 @@ from store import (NEXUS_DEFAULT_SORT, NEXUS_SORTS, STATE_LABELS, Store,
                    SecretStorageError, files_sig, iso_utc, normalize_published,
                    sort_files, _safe_ids)
 from thumb_cache import (size_url, small_url, image_mime, gb_candidates,
-                         cloud_candidates, GB_PROXY_DEFAULT)
+                         cloud_candidates, GB_PROXY_DEFAULT, THUMB_SIZE)
 from tasks import TaskBusy, TaskManager
 from char_cn_lookup import lookup_char_cn_status
 from modulus_client import (request_install_url as modulus_install_url, auth_login as modulus_auth_login, auth_me as modulus_auth_me, auth_logout as modulus_auth_logout, fetch_mod_image_url as modulus_fetch_image_url, fetch_mod_netdisk as modulus_fetch_netdisk)
@@ -85,7 +85,7 @@ def _shutdown_after_reply(profile: Path) -> None:
         os._exit(0)
 
 
-APP_VERSION = "1.54.42"
+APP_VERSION = "1.54.43"
 
 # 更新清单：Gitee 为主，GitHub（jsDelivr 镜像）与 GitHub raw 为备。
 # 任一可达即可更新——Gitee 挂了走 GitHub，GitHub 被墙走 Gitee。
@@ -1050,7 +1050,7 @@ def _start_fix_previews(ctx, folder: str, game: str = "auto") -> bool:
                 if raw_proxy is None:
                     raw_proxy = GB_PROXY_DEFAULT
                 urls = []
-                for u in (size_url(thumb, 530), size_url(thumb, "orig")):
+                for u in (size_url(thumb, THUMB_SIZE), size_url(thumb, "orig")):
                     for c in gb_candidates(str(raw_proxy or ""), u):
                         if c and c not in urls:
                             urls.append(c)
@@ -2149,7 +2149,7 @@ def make_handler(ctx: AppContext):
                             def _enq_thumbs(rows):
                                 buf = []
                                 for m in rows:
-                                    u = size_url(m.get("thumb") or "", 530)
+                                    u = size_url(m.get("thumb") or "", THUMB_SIZE)
                                     if u:
                                         buf.append((m["id"], u,
                                                     gb_candidates(str(raw_proxy or ""), u)))
@@ -2650,12 +2650,12 @@ def make_handler(ctx: AppContext):
             mid = (path.rsplit("/", 1)[-1] or "").split(".")[0]
             if _path_id(mid) is None:
                 return self._json({"error": "非法 id"}, 400)
-            size = 100
+            size = THUMB_SIZE
             try:
-                raw = (qs or {}).get("s", ["100"])[0]
+                raw = (qs or {}).get("s", [str(THUMB_SIZE)])[0]
                 size = "orig" if raw == "orig" else int(raw)
             except (TypeError, ValueError):
-                size = 100
+                size = THUMB_SIZE
             size = size if size in (100, 220, 530, "orig") else 100
             _src = (qs or {}).get("src", ["gb"])[0]
             if _src == "modulus":

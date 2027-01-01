@@ -50,7 +50,7 @@ from server import create_server                # noqa: E402
 from store import Store                         # noqa: E402
 from tasks import TaskManager                   # noqa: E402
 from thumb_cache import (ThumbCache, size_url, gb_candidates,   # noqa: E402
-                         GB_PROXY_DEFAULT)
+                         GB_PROXY_DEFAULT, THUMB_SIZE)
 
 APP_MARKER = "MODXZ"
 EDGE_PATHS = (
@@ -561,7 +561,7 @@ def _warm_thumbs(thumbs, store, batch: int = 60) -> None:
         proxy_base = str(raw_proxy or "")
         buf = []
         for mid, url in rows:
-            u = size_url(url, 530)
+            u = size_url(url, THUMB_SIZE)
             buf.append((mid, u, gb_candidates(proxy_base, u)))
             if len(buf) >= batch:
                 thumbs.enqueue(buf)
